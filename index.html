@@ -143,10 +143,10 @@ const VILLAGES = ['솔뫼', '가람내', '나루터', '달내', '버들골', '�
 const SAVE_KEY = 'defuse-save-v1';
 function freshSave() {
   return { maxHp: 2, magnifiers: 0, runs: 0, cleared: 0, experienced: null,
-    stats: { defused: 0, exploded: 0, hpLost: 0, bombed: 0, idleFields: 0, fields: 0, potions: 0, mags: 0 } };
+    stats: { defused: 0, exploded: 0, hpLost: 0, bombed: 0, idleFields: 0, fields: 0, potions: 0, mags: 0, hurry: 0, hurriedFields: 0 } };
 }
 let save = freshSave();
-try { const raw = localStorage.getItem(SAVE_KEY); if (raw) save = Object.assign(freshSave(), JSON.parse(raw)); } catch (e) {}
+try { const raw = localStorage.getItem(SAVE_KEY); if (raw) { const old = JSON.parse(raw), base = freshSave(); save = Object.assign(base, old, { stats: Object.assign(base.stats, old.stats) }); } } catch (e) {}
 function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) {} }
 
 // ---------- 사운드 (WebAudio 합성) ----------
@@ -179,6 +179,7 @@ const SFX = {
   impact: () => { noise(1.6, .9, 2500); tone(70, 1.2, 'sawtooth', .15, -40); },
   clear: () => [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => tone(f, .1, 'square', .04), i * 90)),
   hurt: () => { tone(220, .12, 'square', .06, -100); },
+  hurry: () => { tone(95, .1, 'square', .07, -35); },
 };
 
 // ---------- DOM ----------
@@ -220,7 +221,7 @@ function startStage(i) {
   run.stage = i;
   S = { i, rows, cols, mines, T, cells: [], generated: false, p: 0, angle: Math.random() * 6.28,
         speed: 1, clicks: 0, mag: save.magnifiers, state: 'intro', defused: 0, exploded: 0,
-        missiles: [], particles: [], flash: 0 };
+        missiles: [], particles: [], flash: 0, hurry: 0, kick: 0 };
   for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++)
     S.cells.push({ r, c, mine: false, open: false, flag: false, defused: false, exploded: false, n: 0, scan: null });
   for (let k = 0; k < mines; k++) S.missiles.push({ a: k / mines * Math.PI * 2, alive: true });
@@ -334,7 +335,9 @@ function impact() {
   setTimeout(() => { if (tok !== stageToken) return; showHp(before, run.hp); SFX.hurt(); }, 700);
 
   if (run.hp > 0) {
-    setTimeout(() => { if (tok === stageToken) say(save.stats.hpLost <= 1 ? '* 아직 끝나지 않았다.' : '* 아직, 끝나지 않았다.'); }, 1500);
+    const line = S.hurry > 0 ? '* 기다릴 수 없었다.'
+      : save.stats.hpLost <= 1 ? '* 아직 끝나지 않았다.' : '* 아직, 끝나지 않았다.';
+    setTimeout(() => { if (tok === stageToken) say(line); }, 1500);
     setTimeout(() => { if (tok === stageToken) conquer(); }, 3800);
   } else {
     setTimeout(() => { if (tok === stageToken) say('* ...'); }, 1500);
@@ -345,7 +348,8 @@ function impact() {
 // 정복: 해체로든 폭격으로든, 필드는 '정복'된다. 그리고 무언가를 챙긴다(플레이어는 아직 모른다).
 function conquer() {
   save.stats.fields++;
-  if (S.clicks === 0) { save.stats.idleFields++; run.idle++; }
+  if (S.clicks === 0 && S.hurry === 0) { save.stats.idleFields++; run.idle++; }
+  if (S.hurry > 0) save.stats.hurriedFields++;
   if (Math.random() < LOOT_CHANCE) run.loot.push(Math.random() < .5 ? 'potion' : 'mag');
   persist();
   if (S.i === STAGES.length - 1) ending();
@@ -519,6 +523,18 @@ function sizeCanvas() {
   canvas.width = W * DPR; canvas.height = W * DPR;
 }
 window.addEventListener('resize', () => { sizeCanvas(); if (S) buildBoard(); });
+
+// 숨겨진 기능: 아레나를 누를 때마다 미사일이 한 걸음씩 중심으로 끌려온다.
+// 아무도 알려주지 않는다. 지뢰찾기로 깰 사람은 이곳을 누를 이유가 없다.
+// 이곳을 누르는 것은 '빨리 넘기고 싶을 때'뿐이다.
+const HURRY_STEP = 0.04; // 한 번 누를 때 앞당겨지는 진행도 (약 25번이면 처음부터 끝까지)
+canvas.addEventListener('click', () => {
+  if (!S || S.state !== 'play' || S.tutorial) return;
+  audio();
+  S.p = Math.min(1, S.p + HURRY_STEP);
+  S.hurry++; save.stats.hurry++; persist();
+  S.kick = 1; SFX.hurry();
+});
 const CORE_R = 0.05, START_R = 0.45; // 화면 폭 대비
 function ringRadius() {
   const p = Math.min(1, S.p);
@@ -575,7 +591,8 @@ function draw(dt) {
 
   // 중심의 하얀 원
   const pulse = S.state === 'play' ? 1 + Math.sin(performance.now() / 180) * .04 * (1 + S.p * 3) : 1;
-  const cr = CORE_R * W * pulse;
+  const cr = CORE_R * W * pulse * (1 + (S.kick || 0) * .35);
+  if (S.kick) S.kick = Math.max(0, S.kick - dt * 5);
   ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(0, 0, cr, 0, 6.28); ctx.fill();
   if (S.p > .7 && S.state === 'play' && Math.floor(performance.now() / 120) % 2) {
     ctx.strokeStyle = '#ff2b2b'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(0, 0, cr + 5, 0, 6.28); ctx.stroke();
@@ -700,6 +717,7 @@ function ending() {
   if (st.mags) seq.push(`* '신비한 돋보기' ${st.mags}개는, 붙잡힌 주민이 손가락으로 가리킨 지뢰의 자리였다.`);
   seq.push(`* 당신은 보상을 위해 ${n(save.runs)}번 출격했다.`);
   seq.push(`* 아무것도 누르지 않고 흘려보낸 필드: ${n(st.idleFields)}곳.\n* 그래도 정복은 계속되었다.`);
+  if (st.hurry) seq.push(`* 그리고 당신은 하얀 원을 ${n(st.hurry)}번 눌렀다.\n* 미사일이 조금이라도 빨리 떨어지기를 바라며.\n  서둘러 끝낸 필드: <span class="red">${n(st.hurriedFields)}곳</span>`);
   if (run.idle >= 5) seq.push(`* 이번 출격에서, 당신은 ${run.idle}개의 필드 동안 손을 놓고 있었다.`);
   seq.push('* 희생된 이들, 모두');
   seq.push(`<div class="total">${n(total)}명</div>`);
