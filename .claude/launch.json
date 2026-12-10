@@ -1,6 +1,6 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "defuse", "runtimeExecutable": "python", "runtimeArgs": ["-m", "http.server", "8765", "--directory", "."], "port": 8765 }
+    { "name": "defuse", "runtimeExecutable": "python", "runtimeArgs": ["-m", "http.server", "8765", "--directory", "C:/dev/DEFUSE"], "port": 8765 }
   ]
 }

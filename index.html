@@ -61,6 +61,10 @@
   @keyframes cflash { 0%{background:#fff} 100%{} }
   .n1{color:#5af}.n2{color:#5e5}.n3{color:#f55}.n4{color:#b6f}.n5{color:#fa4}.n6{color:#4ee}.n7{color:#fff}.n8{color:#999}
   #board.magmode .cell:not(.open) { cursor: zoom-in; }
+  .cell.hint { outline: 3px solid var(--yellow); outline-offset: -3px; animation: hintb .7s steps(2) infinite; }
+  @keyframes hintb { 50% { outline-color: transparent; } }
+  #dialog.more { cursor: pointer; }
+  #dialog.more::after { content: ' ▼'; color: var(--yellow); animation: blink 1s steps(2) infinite; }
 
   /* ---------- tools + dialog ---------- */
   #tools { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
@@ -130,15 +134,15 @@ const SOLDIERS_PER_HP = 500;    // 체력 한 칸 = 병사 수
 const CIVILIANS_PER_MISSILE = 40; // 도달한 미사일 한 발 = 주민 수
 // [행, 열, 지뢰(=미사일) 수, 미사일이 중심에 닿기까지 걸리는 초]
 const STAGES = [
-  [6, 6, 3, 70], [7, 7, 5, 70], [8, 8, 8, 68], [9, 9, 10, 65], [10, 10, 14, 62],
-  [11, 11, 19, 58], [12, 12, 25, 52], [13, 13, 33, 46], [14, 14, 42, 40], [16, 16, 56, 34],
+  [6, 6, 3, 90], [7, 7, 4, 85], [8, 8, 6, 85], [9, 9, 9, 80], [10, 10, 12, 80],
+  [11, 11, 16, 75], [12, 12, 21, 70], [13, 13, 28, 62], [14, 14, 36, 55], [16, 16, 48, 48],
 ];
 const VILLAGES = ['솔뫼', '가람내', '나루터', '달내', '버들골', '새말', '윗담', '한들', '가마골', '너른들'];
 
 // ---------- 저장 ----------
 const SAVE_KEY = 'defuse-save-v1';
 function freshSave() {
-  return { maxHp: 2, magnifiers: 0, runs: 0, cleared: 0,
+  return { maxHp: 2, magnifiers: 0, runs: 0, cleared: 0, experienced: null,
     stats: { defused: 0, exploded: 0, hpLost: 0, bombed: 0, idleFields: 0, fields: 0, potions: 0, mags: 0 } };
 }
 let save = freshSave();
@@ -278,6 +282,7 @@ function chord(cell) {
 // ---------- 변형된 규칙 ----------
 function defuse(cell) {
   cell.defused = true; cell.flag = false;
+  if (S.tutorial) { S.defused++; SFX.defuse(); return; }
   S.defused++; run.score++; save.stats.defused++; persist();
   SFX.defuse(); updateScore();
   const alive = S.missiles.filter(m => m.alive);
@@ -289,8 +294,10 @@ function defuse(cell) {
 }
 function explode(cell) {
   cell.exploded = true; cell.flag = false;
-  S.exploded++; save.stats.exploded++; persist();
+  S.exploded++;
   SFX.mine(); app.classList.remove('shake'); void app.offsetWidth; app.classList.add('shake');
+  if (S.tutorial) return;
+  save.stats.exploded++; persist();
   checkResolved();
 }
 function checkResolved() {
@@ -389,6 +396,7 @@ function renderBoard() {
     else if (c.shown) { cls += ' mine-shown'; txt = '●'; }
     else if (c.flag) { cls += ' flag'; txt = '▲'; }
     if (!c.open && !c.defused && !c.exploded && c.scan) cls += c.scan === 'mine' ? ' scan-mine' : ' scan-safe';
+    if (S.tutorial && S.hint === i) cls += ' hint';
     if (d.className !== cls) d.className = cls;
     if (d.textContent !== String(txt)) d.textContent = txt;
   });
@@ -397,6 +405,7 @@ function renderBoard() {
 function handle(cell, isFlag) {
   if (!S || S.state !== 'play') return;
   audio();
+  if (S.tutorial && !tutAllows(cell, isFlag)) return;
   S.clicks++;
   if (magMode && !isFlag) {
     if (cell.open || cell.defused || cell.exploded || S.mag <= 0) return;
@@ -413,7 +422,74 @@ function handle(cell, isFlag) {
     if (cell.n > 0) chord(cell);
   } else reveal(cell);
   renderBoard();
+  if (S.tutorial) tutCheck();
 }
+
+// ---------- 튜토리얼 (지뢰찾기를 처음 하는 사람용) ----------
+// 미사일과 체력에 대해서는 아무것도 알려주지 않는다. 오직 지뢰찾기의 문법만.
+const TUT_MINES = [[0, 4], [4, 0]];
+const TUT = {
+  1: { hint: [2, 2], text: '* 지뢰가 묻힌 들판이다.\n* 반짝이는 칸을 눌러 열어보자.' },
+  2: { next: true, text: '* 숫자는, 그 칸을 둘러싼 8칸 안에\n  지뢰가 몇 개 묻혀 있는지 알려준다.' },
+  3: { hint: [0, 4], flagOnly: true, text: '* 오른쪽 위의 1을 보자. 그 옆에 닫힌 칸은 하나뿐이다.\n* 그러니 그 칸이 지뢰다. 우클릭(또는 깃발 버튼)으로 깃발을 꽂자.' },
+  4: { hint: [0, 3], text: '* 이제 깃발 옆의 숫자 칸을 눌러보자.\n* 깃발 수가 숫자와 맞으면, 지뢰가 해체된다.' },
+  5: { text: '* 해체했다.\n* 왼쪽 아래에 남은 하나도 같은 방법으로 해체해보자.' },
+  6: { next: true, text: '' },
+};
+function startTutorial() {
+  stageToken++;
+  run = { hp: 0, score: 0, loot: [], hpShown: false, idle: 0, stage: 0 };
+  $('hpwrap').classList.remove('show'); updateScore();
+  const rows = 5, cols = 5;
+  S = { i: -1, tutorial: true, rows, cols, mines: TUT_MINES.length, T: Infinity, cells: [], generated: true,
+        p: 0, angle: 0, speed: 1, clicks: 0, mag: 0, state: 'play', defused: 0, exploded: 0,
+        missiles: [], particles: [], flash: 0, step: 0, hint: -1 };
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++)
+    S.cells.push({ r, c, mine: false, open: false, flag: false, defused: false, exploded: false, n: 0, scan: null });
+  TUT_MINES.forEach(([r, c]) => S.cells[idx(r, c)].mine = true);
+  S.cells.forEach(c => c.n = neighbors(c).filter(x => x.mine).length);
+  flagMode = false; magMode = false;
+  $('stage').textContent = 'TUTORIAL';
+  buildBoard(); updateTools();
+  tutStep(1);
+}
+function tutStep(n, text) {
+  S.step = n;
+  const st = TUT[n];
+  S.hint = st.hint ? idx(st.hint[0], st.hint[1]) : -1;
+  $('dialog').classList.toggle('more', !!st.next);
+  say(text || st.text, 30);
+  renderBoard();
+}
+function tutAllows(cell, isFlag) {
+  const st = TUT[S.step];
+  if (st.next) return false;                       // 대사를 읽는 중
+  if (S.hint < 0) return true;                     // 자유 연습
+  if (S.cells.indexOf(cell) !== S.hint || (st.flagOnly && !isFlag) || (!st.flagOnly && isFlag)) {
+    SFX.blip();
+    if (st.flagOnly && !isFlag && S.cells.indexOf(cell) === S.hint) say('* 그냥 누르면 터진다. 우클릭으로 깃발을 꽂자.', 30);
+    return false;
+  }
+  return true;
+}
+function tutCheck() {
+  const at = (r, c) => S.cells[idx(r, c)];
+  if (S.step === 1 && at(2, 2).open) tutStep(2);
+  else if (S.step === 3 && at(0, 4).flag) tutStep(4);
+  else if (S.step === 4 && at(0, 4).defused) tutStep(5);
+  else if (S.step === 5 && S.cells.every(c => !c.mine || c.defused || c.exploded)) {
+    S.hint = -1;
+    tutStep(6, S.exploded
+      ? '* 터져버렸다. 지뢰 칸을 그냥 열면 이렇게 된다.\n* 이제 실전이다.'
+      : '* 좋다. 이제 실전이다.');
+  }
+}
+$('dialog').addEventListener('click', () => {
+  if (!S || !S.tutorial || !TUT[S.step] || !TUT[S.step].next) return;
+  audio();
+  if (S.step === 6) { S.tutorial = false; $('dialog').classList.remove('more'); startRun(); }
+  else tutStep(S.step + 1);
+});
 boardEl.addEventListener('click', e => {
   const d = e.target.closest('.cell'); if (!d) return;
   handle(S.cells[+d.dataset.i], flagMode);
@@ -490,7 +566,7 @@ function draw(dt) {
   ctx.setTransform(s, 0, 0, s, W / 2 * s, W / 2 * s);
 
   // 궤도선 (점선)
-  if (S.state !== 'impact') {
+  if (S.state !== 'impact' && !S.tutorial) {
     const r = ringRadius();
     ctx.fillStyle = '#333';
     const dots = 64;
@@ -550,15 +626,32 @@ function titleScreen() {
     <div class="big">DEFUSE</div>
     <div class="sub">좌클릭: 열기 / 숫자칸 누르기 &nbsp;·&nbsp; 우클릭: 깃발</div>
     <div class="blink" style="font-size:20px">* 아무 곳이나 눌러 시작</div>
-    ${info ? `<div class="sub">${info}</div><button id="resetBtn" style="font-size:12px;border-width:2px;color:#777;border-color:#777">기록 지우기</button>` : ''}
+    ${info ? `<div class="sub">${info}</div>` : ''}
+    <div class="row">
+      ${save.experienced !== null ? `<button id="tutBtn" style="font-size:12px;border-width:2px;color:#777;border-color:#777">튜토리얼</button>` : ''}
+      ${info ? `<button id="resetBtn" style="font-size:12px;border-width:2px;color:#777;border-color:#777">기록 지우기</button>` : ''}
+    </div>
   `);
   overlay.onclick = e => {
     if (e.target.id === 'resetBtn') {
       if (confirm('모든 기록(최대 체력, 돋보기, 통계)을 지울까요?')) { save = freshSave(); persist(); titleScreen(); }
       return;
     }
-    overlay.onclick = null; audio(); SFX.clear(); hideOverlay(); startRun();
+    overlay.onclick = null; audio(); SFX.clear();
+    if (e.target.id === 'tutBtn') { hideOverlay(); startTutorial(); }
+    else if (save.experienced === null) askExperience();
+    else { hideOverlay(); startRun(); }
   };
+}
+
+function askExperience() {
+  showOverlay(`
+    <div class="lines" style="text-align:center;font-size:20px">* 지뢰찾기를 해본 적이 있나요?</div>
+    <div class="row"><button id="expYes">해봤다</button><button id="expNo">처음이다</button></div>
+  `);
+  overlay.onclick = null;
+  $('expYes').onclick = () => { save.experienced = true; persist(); hideOverlay(); startRun(); };
+  $('expNo').onclick = () => { save.experienced = false; persist(); hideOverlay(); startTutorial(); };
 }
 
 function gameOver() {
