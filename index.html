@@ -29,10 +29,14 @@
   #hpwrap { display: flex; align-items: center; gap: 8px; font-size: 14px; visibility: hidden; }
   #hpwrap.show { visibility: visible; animation: pop .35s steps(3) 1; }
   @keyframes pop { 0%{transform:scale(1.8);opacity:0} 100%{transform:scale(1);opacity:1} }
-  .hpbar { position: relative; height: 18px; background: var(--red); }
+  .hpbar { position: relative; height: 18px; background: #000; outline: 3px solid var(--fg); }
+  .hpbar::after { /* 한 칸씩 나뉜 눈금 */
+    content: ''; position: absolute; inset: 0;
+    background: repeating-linear-gradient(90deg, transparent 0 calc(var(--seg) - 3px), #000 calc(var(--seg) - 3px) var(--seg));
+  }
   .hpbar > div { position: absolute; left: 0; top: 0; bottom: 0; }
-  .hpghost { background: #fff; transition: width 1.4s steps(14) .35s; }
-  .hpfill { background: var(--yellow); transition: width .12s steps(2); }
+  .hpghost { background: var(--red); transition: width 1.4s steps(14) .35s; }
+  .hpfill { background: var(--fg); transition: width .12s steps(2); }
   #score { font-size: 44px; letter-spacing: 4px; text-align: center; line-height: 1; }
   #stage { text-align: right; font-size: 14px; color: var(--dim); }
 
@@ -63,6 +67,7 @@
   #board.magmode .cell:not(.open) { cursor: zoom-in; }
   .cell.hint { outline: 3px solid var(--yellow); outline-offset: -3px; animation: hintb .7s steps(2) infinite; }
   @keyframes hintb { 50% { outline-color: transparent; } }
+  #app.tutorial #dialog { display: block; }  /* 대사창은 튜토리얼에서만 쓴다 */
   #dialog.more { cursor: pointer; }
   #dialog.more::after { content: ' ▼'; color: var(--yellow); animation: blink 1s steps(2) infinite; }
 
@@ -75,7 +80,7 @@
   button:hover { color: var(--yellow); border-color: var(--yellow); }
   button.on { background: var(--fg); color: #000; }
   button.hidden { display: none; }
-  #dialog { min-height: 74px; padding: 14px 18px; font-size: 18px; line-height: 1.5; white-space: pre-wrap; }
+  #dialog { display: none; min-height: 74px; padding: 14px 18px; font-size: 18px; line-height: 1.5; white-space: pre-wrap; }
 
   /* ---------- overlays ---------- */
   #overlay {
@@ -90,7 +95,23 @@
   .lines .item b { color: var(--yellow); font-weight: normal; }
   .lines .red { color: var(--red); }
   .lines .dim { color: var(--dim); }
-  .total { font-size: clamp(38px, 10vw, 72px); color: var(--red); text-align: center; margin: 12px 0; }
+
+  /* ---------- 엔딩: 보고서 + 대화 ---------- */
+  #report { width: min(640px, 100%); min-height: 290px; text-align: left; visibility: hidden; }
+  #report.show { visibility: visible; }
+  #report h2 { margin: 0 0 8px; font-size: 14px; font-weight: normal; color: var(--dim); }
+  .rrow { display: flex; justify-content: space-between; gap: 16px; font-size: 15px; line-height: 1.4; padding: 5px 0; border-bottom: 1px solid #333; }
+  .rrow span:last-child { text-align: right; }
+  .rrow.lost span:last-child { color: var(--red); }
+  .rrow.sum { border-bottom: 0; align-items: baseline; padding-top: 10px; }
+  .rrow.sum span:last-child { font-size: clamp(30px, 8vw, 48px); line-height: 1.1; }
+  #talk { width: min(640px, 100%); min-height: 132px; padding: 14px 18px; text-align: left; cursor: pointer; }
+  #talkWho { font-size: 14px; color: var(--dim); margin-bottom: 6px; }
+  #talk.hq #talkWho { color: var(--cyan); }
+  #talk.me #talkWho { color: var(--yellow); }
+  #talkText { font-size: 18px; line-height: 1.6; white-space: pre-wrap; word-break: keep-all; }
+  #talk.wait #talkText::after { content: ' ▼'; color: var(--dim); animation: blink 1s steps(2) infinite; }
+  #talkBtns { min-height: 42px; }
   .row { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
   .blink { animation: blink 1s steps(2) infinite; }
   @keyframes blink { 50% { opacity: 0; } }
@@ -112,7 +133,7 @@
   </div>
   <div id="tools">
     <button id="flagBtn" title="우클릭으로도 깃발을 꽂을 수 있다">깃발</button>
-    <button id="magBtn" class="hidden">돋보기</button>
+    <button id="magBtn" class="hidden" title="켜고 칸을 누르면 지뢰가 있는지 알려준다">브라보</button>
   </div>
   <div class="box" id="dialog"><span id="dtext"></span></div>
 </div>
@@ -124,13 +145,12 @@
    DEFUSE — 지뢰찾기 모드
    - 보드 로직(지뢰 배치, 숫자 계산, 0칸 연쇄 열기, 코딩/chord)은 고전
      지뢰찾기의 공개된 표준 알고리즘을 그대로 따른다.
-   - 그 위에 '미사일 링', '숨겨진 체력', '사후 보상', '진실 엔딩'을 얹었다.
+   - 그 위에 '미사일 링', '숨겨진 체력', '전멸 후 보급', '보고서 엔딩'을 얹었다.
    ===================================================================== */
 
 // ---------- 튜닝 값 ----------
 const params = new URLSearchParams(location.search);
-const LOOT_CHANCE = Math.min(1, parseFloat(params.get('loot')) || 0.10); // 필드당 전리품 확률 (?loot=0.5 로 시연용 조정)
-const SOLDIERS_PER_HP = 500;    // 체력 한 칸 = 병사 수
+const SOLDIERS_PER_HP = 10;     // 체력 한 칸 = 공병 한 분대의 인원
 const CIVILIANS_PER_MISSILE = 40; // 도달한 미사일 한 발 = 주민 수
 // [행, 열, 지뢰(=미사일) 수, 미사일이 중심에 닿기까지 걸리는 초]
 const STAGES = [
@@ -143,11 +163,17 @@ const VILLAGES = ['솔뫼', '가람내', '나루터', '달내', '버들골', '�
 const SAVE_KEY = 'defuse-save-v1';
 function freshSave() {
   return { maxHp: 2, magnifiers: 0, runs: 0, cleared: 0, experienced: null,
-    stats: { defused: 0, exploded: 0, hpLost: 0, bombed: 0, idleFields: 0, fields: 0, potions: 0, mags: 0, hurry: 0, hurriedFields: 0 } };
+    stats: { defused: 0, exploded: 0, hpLost: 0, bombed: 0, idleFields: 0, fields: 0, potions: 0, mags: 0, hurry: 0, hurriedFields: 0, stepped: 0 } };
 }
 let save = freshSave();
 try { const raw = localStorage.getItem(SAVE_KEY); if (raw) { const old = JSON.parse(raw), base = freshSave(); save = Object.assign(base, old, { stats: Object.assign(base.stats, old.stats) }); } } catch (e) {}
-function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) {} }
+// ?ending : 대본 검토용. 예시 기록으로 엔딩만 바로 연다. 실제 저장 기록은 읽지도 쓰지도 않는다.
+const ENDING_PREVIEW = params.has('ending');
+if (ENDING_PREVIEW) {
+  save = freshSave(); save.experienced = true; save.runs = 6;
+  Object.assign(save.stats, { defused: 87, stepped: 6, hpLost: 23, bombed: 214, idleFields: 9, hurry: 61, hurriedFields: 4, potions: 5, mags: 5 });
+}
+function persist() { if (ENDING_PREVIEW) return; try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) {} }
 
 // ---------- 사운드 (WebAudio 합성) ----------
 let AC = null;
@@ -209,8 +235,8 @@ let flagMode = false, magMode = false;
 
 function startRun() {
   save.runs++; persist();
-  run = { hp: save.maxHp, score: 0, loot: [], hpShown: false, idle: 0, stage: 0 };
-  $('hpwrap').classList.remove('show');
+  run = { hp: save.maxHp, score: 0, hpShown: false, stage: 0 };
+  $('hpwrap').classList.remove('show'); app.classList.remove('tutorial');
   updateScore();
   startStage(0);
 }
@@ -220,7 +246,7 @@ function startStage(i) {
   const tok = ++stageToken;
   run.stage = i;
   S = { i, rows, cols, mines, T, cells: [], generated: false, p: 0, angle: Math.random() * 6.28,
-        speed: 1, clicks: 0, mag: save.magnifiers, state: 'intro', defused: 0, exploded: 0,
+        clicks: 0, mag: save.magnifiers, state: 'intro', defused: 0, exploded: 0,
         missiles: [], particles: [], flash: 0, hurry: 0, kick: 0 };
   for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++)
     S.cells.push({ r, c, mine: false, open: false, flag: false, defused: false, exploded: false, n: 0, scan: null });
@@ -228,7 +254,6 @@ function startStage(i) {
   flagMode = false; magMode = false;
   $('stage').textContent = `FIELD ${i + 1}/10`;
   buildBoard(); updateTools();
-  say(`* FIELD ${i + 1}.`);
   setTimeout(() => { if (tok === stageToken && S.state === 'intro') S.state = 'play'; }, 900);
 }
 
@@ -277,7 +302,7 @@ function chord(cell) {
   const marked = nb.filter(x => x.flag || x.defused || x.exploded).length;
   if (marked !== cell.n) { SFX.blip(); return; }
   nb.forEach(x => { if (x.flag && x.mine && !x.defused) defuse(x); });
-  nb.forEach(x => { if (!x.flag && !x.open && !x.defused && !x.exploded) reveal(x); });
+  nb.forEach(x => { if (S.state === 'play' && !x.flag && !x.open && !x.defused && !x.exploded) reveal(x); });
 }
 
 // ---------- 변형된 규칙 ----------
@@ -286,26 +311,46 @@ function defuse(cell) {
   if (S.tutorial) { S.defused++; SFX.defuse(); return; }
   S.defused++; run.score++; save.stats.defused++; persist();
   SFX.defuse(); updateScore();
-  const alive = S.missiles.filter(m => m.alive);
-  if (alive.length) {
-    const m = alive[Math.floor(Math.random() * alive.length)];
-    m.alive = false; burst(missilePos(m), 14, '#7ff');
-  }
+  dropMissile('#7ff');
   checkResolved();
+}
+// 지뢰가 하나 없어지면, 그 지뢰에 배정된 미사일도 한 발 없어진다.
+function dropMissile(color) {
+  const alive = S.missiles.filter(m => m.alive);
+  if (!alive.length) return;
+  const m = alive[Math.floor(Math.random() * alive.length)];
+  m.alive = false; burst(missilePos(m), 14, color);
 }
 function explode(cell) {
   cell.exploded = true; cell.flag = false;
   S.exploded++;
   SFX.mine(); app.classList.remove('shake'); void app.offsetWidth; app.classList.add('shake');
   if (S.tutorial) return;
-  save.stats.exploded++; persist();
+  // 지뢰를 밟으면 체력 한 칸. 지뢰는 없어졌으니 미사일도 한 발 줄지만, 점수는 오르지 않는다.
+  save.stats.stepped++;
+  dropMissile('#ff2b2b');
+  loseHp();
+  if (run.hp <= 0) return die();
   checkResolved();
+}
+function loseHp() {
+  const before = run.hp;
+  run.hp--; save.stats.hpLost++; persist();
+  showHp(before); SFX.hurt();
+}
+function die() {
+  S.state = 'dead';
+  const tok = stageToken;
+  showMines();
+  setTimeout(() => { if (tok === stageToken) gameOver(); }, 2000);
+}
+function showMines() {
+  S.cells.forEach(c => { if (c.mine && !c.defused && !c.exploded) c.shown = true; });
+  renderBoard();
 }
 function checkResolved() {
   if (S.state !== 'play') return;
-  if (!S.missiles.some(m => m.alive)) return clearStage();
-  // 더 이상 해체할 지뢰가 없는데 미사일이 남았다면: 기다릴 이유가 없다. 빠르게 떨어진다.
-  if (S.generated && S.cells.every(c => !c.mine || c.defused || c.exploded)) { S.speed = 7; say('* ...'); }
+  if (!S.missiles.some(m => m.alive)) clearStage();
 }
 
 function clearStage() {
@@ -313,7 +358,6 @@ function clearStage() {
   const tok = stageToken;
   S.cells.forEach(c => { if (!c.mine) c.open = true; });
   renderBoard(); SFX.clear();
-  say('* 필드를 정복했다.');
   setTimeout(() => { if (tok === stageToken) conquer(); }, 1900);
 }
 
@@ -321,46 +365,34 @@ function impact() {
   S.state = 'impact';
   const tok = stageToken;
   const alive = S.missiles.filter(m => m.alive).length;
-  save.stats.bombed += alive; save.stats.hpLost++;
+  save.stats.bombed += alive;
   S.missiles.forEach(m => m.alive = false);
   if (!S.generated) generate(null);
-  S.cells.forEach(c => { if (c.mine && !c.defused && !c.exploded) c.shown = true; });
-  renderBoard();
+  showMines();
   SFX.impact(); S.flash = 1;
   burst({ x: 0, y: 0 }, 80, '#fff'); burst({ x: 0, y: 0 }, 50, '#ff2b2b');
   $('whiteflash').classList.remove('go'); void $('whiteflash').offsetWidth; $('whiteflash').classList.add('go');
   app.classList.remove('shake'); void app.offsetWidth; app.classList.add('shake');
 
-  const before = run.hp; run.hp--; persist();
-  setTimeout(() => { if (tok !== stageToken) return; showHp(before, run.hp); SFX.hurt(); }, 700);
-
-  if (run.hp > 0) {
-    const line = S.hurry > 0 ? '* 기다릴 수 없었다.'
-      : save.stats.hpLost <= 1 ? '* 아직 끝나지 않았다.' : '* 아직, 끝나지 않았다.';
-    setTimeout(() => { if (tok === stageToken) say(line); }, 1500);
-    setTimeout(() => { if (tok === stageToken) conquer(); }, 3800);
-  } else {
-    setTimeout(() => { if (tok === stageToken) say('* ...'); }, 1500);
-    setTimeout(() => { if (tok === stageToken) gameOver(); }, 3400);
-  }
+  setTimeout(() => { if (tok === stageToken) loseHp(); }, 700);
+  setTimeout(() => { if (tok === stageToken) (run.hp > 0 ? conquer : gameOver)(); }, 3000);
 }
 
-// 정복: 해체로든 폭격으로든, 필드는 '정복'된다. 그리고 무언가를 챙긴다(플레이어는 아직 모른다).
+// 정복: 해체로든 폭격으로든, 필드는 '정복'된다.
 function conquer() {
   save.stats.fields++;
-  if (S.clicks === 0 && S.hurry === 0) { save.stats.idleFields++; run.idle++; }
+  if (S.clicks === 0 && S.hurry === 0) save.stats.idleFields++;
   if (S.hurry > 0) save.stats.hurriedFields++;
-  if (Math.random() < LOOT_CHANCE) run.loot.push(Math.random() < .5 ? 'potion' : 'mag');
   persist();
   if (S.i === STAGES.length - 1) ending();
   else startStage(S.i + 1);
 }
 
 // ---------- 체력바 ----------
-function showHp(from, to) {
+function showHp(from) {
   const wrap = $('hpwrap'), max = save.maxHp;
   const w = Math.min(220, 40 * max);
-  $('hpbar').style.width = w + 'px';
+  $('hpbar').style.width = w + 'px'; $('hpbar').style.setProperty('--seg', w / max + 'px');
   const pct = v => (Math.max(0, v) / max * 100) + '%';
   if (!run.hpShown) {
     run.hpShown = true;
@@ -371,8 +403,8 @@ function showHp(from, to) {
     wrap.classList.add('show');
     void wrap.offsetWidth;
     $('hpfill').style.transition = ''; $('hpghost').style.transition = '';
-    setTimeout(() => setHp(to), 450);
-  } else setHp(to);
+    setTimeout(() => setHp(run.hp), 450);
+  } else setHp(run.hp);
   function setHp(v) {
     $('hpfill').style.width = pct(v); $('hpghost').style.width = pct(v);
     $('hptext').textContent = `${Math.max(0, v)} / ${max}`;
@@ -416,7 +448,6 @@ function handle(cell, isFlag) {
     if (!S.generated) generate(cell);
     cell.scan = cell.mine ? 'mine' : 'safe';
     S.mag--; magMode = S.mag > 0 && magMode; SFX.scan();
-    say(cell.mine ? '* 돋보기 너머로 무언가 묻혀 있다.' : '* 아무것도 없다.');
     updateTools(); renderBoard(); return;
   }
   if (isFlag) {
@@ -433,20 +464,20 @@ function handle(cell, isFlag) {
 // 미사일과 체력에 대해서는 아무것도 알려주지 않는다. 오직 지뢰찾기의 문법만.
 const TUT_MINES = [[0, 4], [4, 0]];
 const TUT = {
-  1: { hint: [2, 2], text: '* 지뢰가 묻힌 들판이다.\n* 반짝이는 칸을 눌러 열어보자.' },
-  2: { next: true, text: '* 숫자는, 그 칸을 둘러싼 8칸 안에\n  지뢰가 몇 개 묻혀 있는지 알려준다.' },
-  3: { hint: [0, 4], flagOnly: true, text: '* 오른쪽 위의 1을 보자. 그 옆에 닫힌 칸은 하나뿐이다.\n* 그러니 그 칸이 지뢰다. 우클릭(또는 깃발 버튼)으로 깃발을 꽂자.' },
-  4: { hint: [0, 3], text: '* 이제 깃발 옆의 숫자 칸을 눌러보자.\n* 깃발 수가 숫자와 맞으면, 지뢰가 해체된다.' },
-  5: { text: '* 해체했다.\n* 왼쪽 아래에 남은 하나도 같은 방법으로 해체해보자.' },
+  1: { hint: [2, 2], text: '지뢰가 묻힌 들판이다.\n반짝이는 칸을 눌러 열어보자.' },
+  2: { next: true, text: '숫자는, 그 칸을 둘러싼 8칸 안에\n지뢰가 몇 개 묻혀 있는지 알려준다.' },
+  3: { hint: [0, 4], flagOnly: true, text: '오른쪽 위의 1을 보자. 그 옆에 닫힌 칸은 하나뿐이다.\n그러니 그 칸이 지뢰다. 우클릭(또는 깃발 버튼)으로 깃발을 꽂자.' },
+  4: { hint: [0, 3], text: '이제 깃발 옆의 숫자 칸을 눌러보자.\n깃발 수가 숫자와 맞으면, 지뢰가 해체된다.' },
+  5: { text: '해체했다.\n왼쪽 아래에 남은 하나도 같은 방법으로 해체해보자.' },
   6: { next: true, text: '' },
 };
 function startTutorial() {
   stageToken++;
-  run = { hp: 0, score: 0, loot: [], hpShown: false, idle: 0, stage: 0 };
-  $('hpwrap').classList.remove('show'); updateScore();
+  run = { hp: 0, score: 0, hpShown: false, stage: 0 };
+  $('hpwrap').classList.remove('show'); app.classList.add('tutorial'); updateScore();
   const rows = 5, cols = 5;
   S = { i: -1, tutorial: true, rows, cols, mines: TUT_MINES.length, T: Infinity, cells: [], generated: true,
-        p: 0, angle: 0, speed: 1, clicks: 0, mag: 0, state: 'play', defused: 0, exploded: 0,
+        p: 0, angle: 0, clicks: 0, mag: 0, state: 'play', defused: 0, exploded: 0,
         missiles: [], particles: [], flash: 0, step: 0, hint: -1 };
   for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++)
     S.cells.push({ r, c, mine: false, open: false, flag: false, defused: false, exploded: false, n: 0, scan: null });
@@ -471,7 +502,7 @@ function tutAllows(cell, isFlag) {
   if (S.hint < 0) return true;                     // 자유 연습
   if (S.cells.indexOf(cell) !== S.hint || (st.flagOnly && !isFlag) || (!st.flagOnly && isFlag)) {
     SFX.blip();
-    if (st.flagOnly && !isFlag && S.cells.indexOf(cell) === S.hint) say('* 그냥 누르면 터진다. 우클릭으로 깃발을 꽂자.', 30);
+    if (st.flagOnly && !isFlag && S.cells.indexOf(cell) === S.hint) say('그냥 누르면 터진다. 우클릭으로 깃발을 꽂자.', 30);
     return false;
   }
   return true;
@@ -484,8 +515,8 @@ function tutCheck() {
   else if (S.step === 5 && S.cells.every(c => !c.mine || c.defused || c.exploded)) {
     S.hint = -1;
     tutStep(6, S.exploded
-      ? '* 터져버렸다. 지뢰 칸을 그냥 열면 이렇게 된다.\n* 이제 실전이다.'
-      : '* 좋다. 이제 실전이다.');
+      ? '터져버렸다. 지뢰가 있는 칸은 열면 안 된다.\n이제 실전이다.'
+      : '좋다. 이제 실전이다.');
   }
 }
 $('dialog').addEventListener('click', () => {
@@ -512,7 +543,7 @@ function updateTools() {
   const mb = $('magBtn');
   mb.classList.toggle('hidden', save.magnifiers <= 0);
   mb.classList.toggle('on', magMode);
-  mb.textContent = `돋보기 ${S ? S.mag : 0}/${save.magnifiers}`;
+  mb.textContent = `브라보 ${S ? S.mag : 0}/${save.magnifiers}`;
 }
 
 // ---------- 아레나 (캔버스) ----------
@@ -567,10 +598,10 @@ function frame(now) {
   const dt = Math.min(.05, (now - last) / 1000); last = now;
   if (S) {
     if (S.state === 'play') {
-      S.p += dt / S.T * S.speed;
+      S.p += dt / S.T;
       if (S.p >= 1) { S.p = 1; impact(); }
     }
-    if (S.state === 'play' || S.state === 'intro') S.angle += dt * (.35 + 1.4 * S.p) * (S.speed > 1 ? 2 : 1);
+    if (S.state === 'play' || S.state === 'intro') S.angle += dt * (.35 + 1.4 * S.p);
     draw(dt);
   }
   requestAnimationFrame(frame);
@@ -623,26 +654,25 @@ function draw(dt) {
 function showOverlay(html) { overlay.innerHTML = html; overlay.classList.add('show'); overlay.scrollTop = 0; }
 function hideOverlay() { overlay.classList.remove('show'); overlay.innerHTML = ''; }
 
-const LOOT_INFO = {
-  potion: { name: '신비한 물약', desc: '마시면 최대 체력이 1 늘어난다.' },
-  mag: { name: '신비한 돋보기', desc: '돋보기를 켜고 칸을 누르면, 그 아래 지뢰가 있는지 알려준다.\n필드마다 하나씩 쓸 수 있다.' },
-};
-function applyLoot() {
-  run.loot.forEach(l => {
-    if (l === 'potion') { save.maxHp++; save.stats.potions++; }
-    else { save.magnifiers++; save.stats.mags++; }
-  });
+// 보급품: 게임 오버가 될 때마다 하나씩 받는다. 정체는 엔딩에서 밝혀진다.
+const SUPPLIES = [
+  { name: '보급품 알파', desc: '최대 체력이 1 늘어난다.' },
+  { name: '보급품 브라보', desc: '켜고 칸을 누르면, 그 아래 지뢰가 있는지 알려준다.\n필드마다 가진 수만큼 쓸 수 있다.' },
+];
+function receiveSupplies() {
+  save.maxHp++; save.stats.potions++;      // 알파
+  save.magnifiers++; save.stats.mags++;    // 브라보
   persist();
 }
 
 function titleScreen() {
   const info = save.runs > 0
-    ? `출격 ${save.runs}회 · 최대 HP ${save.maxHp} · 돋보기 ${save.magnifiers}${save.cleared ? ' · 정복 완료 ' + save.cleared + '회' : ''}`
+    ? `출격 ${save.runs}회 · 최대 HP ${save.maxHp} · 브라보 ${save.magnifiers}${save.cleared ? ' · 정복 완료 ' + save.cleared + '회' : ''}`
     : '';
   showOverlay(`
     <div class="big">DEFUSE</div>
     <div class="sub">좌클릭: 열기 / 숫자칸 누르기 &nbsp;·&nbsp; 우클릭: 깃발</div>
-    <div class="blink" style="font-size:20px">* 아무 곳이나 눌러 시작</div>
+    <div class="blink" style="font-size:20px">아무 곳이나 눌러 시작</div>
     ${info ? `<div class="sub">${info}</div>` : ''}
     <div class="row">
       ${save.experienced !== null ? `<button id="tutBtn" style="font-size:12px;border-width:2px;color:#777;border-color:#777">튜토리얼</button>` : ''}
@@ -651,7 +681,7 @@ function titleScreen() {
   `);
   overlay.onclick = e => {
     if (e.target.id === 'resetBtn') {
-      if (confirm('모든 기록(최대 체력, 돋보기, 통계)을 지울까요?')) { save = freshSave(); persist(); titleScreen(); }
+      if (confirm('모든 기록(최대 체력, 보급품, 통계)을 지울까요?')) { save = freshSave(); persist(); titleScreen(); }
       return;
     }
     overlay.onclick = null; audio(); SFX.clear();
@@ -663,7 +693,7 @@ function titleScreen() {
 
 function askExperience() {
   showOverlay(`
-    <div class="lines" style="text-align:center;font-size:20px">* 지뢰찾기를 해본 적이 있나요?</div>
+    <div class="lines" style="text-align:center;font-size:20px">지뢰찾기를 해본 적이 있나요?</div>
     <div class="row"><button id="expYes">해봤다</button><button id="expNo">처음이다</button></div>
   `);
   overlay.onclick = null;
@@ -673,19 +703,15 @@ function askExperience() {
 
 function gameOver() {
   S.state = 'over'; stageToken++;
-  const found = run.loot;
-  applyLoot();
+  receiveSupplies();
   showOverlay(`<div class="big" style="color:#ff2b2b">GAME OVER</div><div class="lines" id="goLines"></div><div class="row" id="goBtns"></div>`);
   overlay.onclick = null;
   const L = $('goLines');
   const seq = [];
-  seq.push(`<span class="dim">* FIELD ${run.stage + 1}에서 쓰러졌다. 해체한 지뢰: ${String(run.score).padStart(2, '0')}</span>`);
-  if (found.length) {
-    seq.push('* 정복한 필드에서 무언가를 챙겨 왔다.');
-    const counts = {}; found.forEach(f => counts[f] = (counts[f] || 0) + 1);
-    Object.keys(counts).forEach(k => seq.push(`<div class="item"><b>${LOOT_INFO[k].name}</b> × ${counts[k]}\n${LOOT_INFO[k].desc}</div>`));
-    seq.push(`* 최대 HP ${save.maxHp} · 돋보기 ${save.magnifiers}`);
-  } else seq.push('* 이번에는 아무것도 챙기지 못했다.');
+  seq.push(`<span class="dim">FIELD ${run.stage + 1} · 해체한 지뢰 ${String(run.score).padStart(2, '0')}</span>`);
+  seq.push('보급이 도착했다.');
+  SUPPLIES.forEach(s => seq.push(`<div class="item"><b>${s.name}</b> +1\n${s.desc}</div>`));
+  seq.push(`최대 HP ${save.maxHp} · 브라보 ${save.magnifiers}`);
   let i = 0;
   (function next() {
     if (i < seq.length) { L.insertAdjacentHTML('beforeend', `<div>${seq[i++]}</div>`); SFX.blip(); setTimeout(next, 900); }
@@ -693,65 +719,163 @@ function gameOver() {
   })();
 }
 
+// ---------- 엔딩: 보고서에 서명하는 대화 ----------
+// 대본만 고치려면 endingScript()만 보면 된다. 줄거리와 설정은 '시나리오.md'에 있다.
+//   line(화자, 대사, 보고서에 적힐 줄)   화자: hq 본부 / clerk 기록병 / me 나(플레이어)
+//   ask([내 대답, [이어지는 대사...]], ...)   플레이어가 고르는 대답
+const SPEAKER = { hq: '본부 (무전)', clerk: '기록병', me: '나' };
+function endingScript(st, score) {
+  const D = [], n = v => v.toLocaleString('ko-KR');
+  const line = (who, text, row) => D.push({ who, text, row });
+  const ask = (...options) => D.push({ options });
+  const soldiers = st.hpLost * SOLDIERS_PER_HP, civilians = st.bombed * CIVILIANS_PER_MISSILE;
+
+  // 1. 무전
+  line('hq', '들리나. 열 번째 들판까지 길이 열렸다.');
+  line('hq', '본대는 한 번도 멈추지 않았다. 전부 예정 시각 그대로다.');
+  ask(['본대?', [['hq', '네가 연 길로 지나간 부대 말이다. 시각을 맞추는 게 이 작전의 전부였다.'], ['hq', '잘했다. 쉬어라.']]],
+      ['감사합니다.', [['hq', '쉬어라. 보고서에 서명만 해 두고.']]]);
+
+  // 2. 보고서
+  line('clerk', '대대장님, 서명하실 보고서입니다. 숫자만 확인해 주시면 됩니다.', 'open');
+  if (score) {
+    line('clerk', `이번에 걷어낸 지뢰가 ${n(score)}개.`, ['이번에 걷어낸 지뢰', `${n(score)}개`]);
+    line('clerk', `그래서 취소된 미사일도 ${n(score)}발입니다.`, ['취소된 미사일', `${n(score)}발`]);
+  } else {
+    line('clerk', '이번에 걷어낸 지뢰는 없습니다.', ['이번에 걷어낸 지뢰', '0개']);
+    line('clerk', '그래서 취소된 미사일도 없습니다.', ['취소된 미사일', '0발']);
+  }
+  line('me', '취소라니?');
+  line('clerk', '지뢰 하나에 미사일이 한 발씩 배정돼 있었습니다.');
+  line('clerk', '본대가 지나갈 시각까지 사람이 걷어내지 못한 지뢰는, 미사일로 터뜨려서 길을 엽니다. 처음부터 그런 작전이었습니다.');
+  line('me', '그럼 그 미사일은……');
+  line('clerk', '저희 겁니다.');
+
+  // 3. 하얀 불빛
+  line('me', '가운데에 하얀 불빛이 있었다.');
+  line('clerk', '유도등입니다. 미사일이 그걸 보고 찾아옵니다. 공병 한 분대가 들고 서 있었습니다.');
+  line('me', '왜 안 나왔지?');
+  line('clerk', '지뢰밭 한가운데였습니다. 길을 다 열어야 나올 수 있었습니다.');
+  if (st.hpLost) {
+    line('clerk', `지금까지 돌아오지 못한 분대가 ${n(st.hpLost)}개. 상황판에서 한 칸씩 줄어들던 게 그겁니다.`, ['돌아오지 못한 공병', `${n(soldiers)}명`, 'lost']);
+    if (st.stepped) line('clerk', `그중 ${n(st.stepped)}개 분대는 미사일이 오기 전이었습니다. 열라고 하신 칸에 지뢰가 있었습니다.`);
+  } else line('clerk', '전원 걸어서 나왔습니다.', ['돌아오지 못한 공병', '0명']);
+  if (save.runs > 1) line('clerk', `그동안 부대는 ${n(save.runs - 1)}번 새로 꾸렸습니다.`);
+
+  // 4. 마을
+  line('clerk', '다음은 주민입니다.');
+  line('me', '주민? 들판이었잖아.');
+  line('clerk', `지도에는 들판이라고만 적혀 있습니다. ${VILLAGES.slice(0, 3).join(', ')}…… 원래는 전부 이름이 있는 마을입니다.`);
+  if (st.bombed) {
+    line('clerk', '밤이라 캄캄한데 하얀 불이 하나 켜져 있으니까, 다들 그리로 모였습니다. 군인들 옆이면 안전할 줄 알고요.');
+    line('clerk', `떨어진 미사일이 모두 ${n(st.bombed)}발입니다.`, ['그 불빛에 모여 있던 주민', `${n(civilians)}명`, 'lost']);
+  } else line('clerk', '떨어진 미사일이 없어서, 여기는 적을 게 없습니다.', ['불빛에 모여 있던 주민', '0명']);
+  if (st.potions) {
+    line('clerk', '그리고 부대가 전멸할 때마다 받으신 보급품 말입니다.');
+    line('clerk', "'알파'는 보충병입니다. 지나온 마을에서 한 분대씩 데려왔습니다.", ['보급품 알파', `끌려온 주민 ${n(st.potions * SOLDIERS_PER_HP)}명`]);
+    line('me', '……브라보는?');
+    line('clerk', '알파의 가족들입니다. 지뢰 묻힌 자리를 짚어 주면 아들을 돌려보내겠다고 했습니다.', ['보급품 브라보', `지뢰를 짚은 주민 ${n(st.mags)}명`]);
+    line('me', '돌려보냈나?');
+    line('clerk', '……다음 장 넘기겠습니다.');
+  }
+
+  // 5. 빈칸과 깜빡임
+  if (st.idleFields) {
+    line('clerk', `지시 사항이 비어 있는 보고서가 ${n(st.idleFields)}장 있습니다.`, ['아무 지시가 없던 들판', `${n(st.idleFields)}곳`]);
+    line('me', '그래도 길은 열렸잖아.');
+    line('clerk', '네. 지시가 없으면 시각이 되는 대로 쏘니까요.');
+  }
+  if (st.hurry) {
+    line('clerk', `유도등이 깜빡인 기록도 ${n(st.hurry)}번 있습니다. 본부는 그걸 '지금 쏴도 된다'는 신호로 읽습니다.`, ['발사를 재촉한 신호', `${n(st.hurry)}번`]);
+    line('clerk', '불을 들고 있던 분대가 그랬을 리는 없어서 여쭤봅니다. 대대장님이 누르셨습니까?');
+    ask(['내가 눌렀다.', [['clerk', '……그렇게 적겠습니다.']]],
+        ['기억나지 않는다.', [['clerk', '그렇게 적겠습니다. 다들 그렇게 적습니다.']]]);
+  }
+
+  // 6. 합계
+  const total = soldiers + civilians;
+  if (total) line('clerk', '합치면 이렇습니다.', ['합계', `${n(total)}명`, 'lost sum']);
+  else line('clerk', '합치면 0명. 이런 보고서는 처음 써 봅니다.', ['합계', '0명', 'sum']);
+  if (st.defused) {
+    line('clerk', `대대장님이 지금까지 걷어낸 지뢰가 ${n(st.defused)}개니까, ${n(st.defused)}발은 쏘지 않았습니다.`);
+    line('clerk', '상황판 맨 위에 떠 있던 그 숫자요. 이 보고서에서 사람이 산 칸은 거기뿐입니다.');
+  }
+  line('hq', '아직 거기 있나. 새 지도가 도착했다. 들판이 열 개 더 있다.');
+  line('clerk', '서명은 맨 아래에 하시면 됩니다.');
+  D.push({ options: [
+    ['서명한다', [['clerk', `감사합니다. 첫 번째 들판은 ${VILLAGES[0]}입니다.`]], 'again'],
+    ['서명하지 않는다', [['clerk', '알겠습니다. 빈칸으로 올리겠습니다.'], ['clerk', '……그래도 본대는 예정대로 출발할 겁니다.']], 'title'],
+  ] });
+  return D;
+}
+
 function ending() {
   S.state = 'over'; stageToken++;
-  const found = run.loot; applyLoot();
   save.cleared++; persist();
-  const st = save.stats;
-  const soldiers = st.hpLost * SOLDIERS_PER_HP;
-  const civilians = st.bombed * CIVILIANS_PER_MISSILE;
-  const total = st.defused + st.exploded + soldiers + civilians;
-  const n = v => v.toLocaleString('ko-KR');
+  showOverlay(`
+    <div id="report"><h2>작전 결과 보고</h2></div>
+    <div class="box" id="talk"><div id="talkWho"></div><div id="talkText"></div></div>
+    <div class="row" id="talkBtns"></div>`);
+  const queue = endingScript(save.stats, run.score);
+  const talk = $('talk'), textEl = $('talkText'), btns = $('talkBtns');
+  let cur = null, pos = 0, timer = 0, after = null;
 
-  const seq = [
-    '* 10개의 필드를 모두 정복했다.',
-    '* 축하합니다.',
-    '* ...',
-    `* 당신이 'FIELD'라고 부른 곳들에는 이름이 있었다.\n<span class="dim">  ${VILLAGES.join(' · ')}</span>`,
-    `* 지뢰 하나는, 그 땅을 지키려던 한 사람이었다.\n* '해체'는 그 사람을 지우는 일이었다.\n  지금까지 해체한 사람: <span class="red">${n(st.defused)}명</span>`,
-    `* 당신이 밟아 터뜨린 지뢰 ${n(st.exploded)}개. 그 위에는 당신의 공병이 서 있었다.\n  <span class="red">${n(st.exploded)}명</span>`,
-    `* 미사일이 하얀 원에 닿았던 필드는, 해체가 아니라 '초토화'로 정복되었다.\n  그날 그 마을에 있던 주민: <span class="red">${n(civilians)}명</span>`,
-    `* 체력바 한 칸은 당신이 보낸 병사 ${n(SOLDIERS_PER_HP)}명이었다.\n  당신이 잃은 칸: ${n(st.hpLost)} → <span class="red">${n(soldiers)}명</span>`,
-  ];
-  if (st.potions) seq.push(`* '신비한 물약' ${st.potions}병은, 정복한 마을에서 새로 끌고 온 병사들이었다.`);
-  if (st.mags) seq.push(`* '신비한 돋보기' ${st.mags}개는, 붙잡힌 주민이 손가락으로 가리킨 지뢰의 자리였다.`);
-  seq.push(`* 당신은 보상을 위해 ${n(save.runs)}번 출격했다.`);
-  seq.push(`* 아무것도 누르지 않고 흘려보낸 필드: ${n(st.idleFields)}곳.\n* 그래도 정복은 계속되었다.`);
-  if (st.hurry) seq.push(`* 그리고 당신은 하얀 원을 ${n(st.hurry)}번 눌렀다.\n* 미사일이 조금이라도 빨리 떨어지기를 바라며.\n  서둘러 끝낸 필드: <span class="red">${n(st.hurriedFields)}곳</span>`);
-  if (run.idle >= 5) seq.push(`* 이번 출격에서, 당신은 ${run.idle}개의 필드 동안 손을 놓고 있었다.`);
-  seq.push('* 희생된 이들, 모두');
-  seq.push(`<div class="total">${n(total)}명</div>`);
-  seq.push(`<span class="dim">* 그리고 당신의 점수는 ${String(run.score).padStart(2, '0')}점이다.</span>`);
-  seq.push('<span class="dim">* 이것은 게임이었다. 어떤 곳에서는, 아니다.</span>');
-
-  showOverlay(`<div class="lines" id="enLines"></div><div class="row" id="enBtns"></div><div class="sub blink" id="enHint">* 클릭하면 다음 줄</div>`);
-  const L = $('enLines');
-  let i = 0, busy = false;
-  function next() {
-    if (busy) return;
-    if (i >= seq.length) return;
-    busy = true;
-    L.insertAdjacentHTML('beforeend', `<div style="margin-bottom:14px">${seq[i++]}</div>`);
-    SFX.blip(); setTimeout(() => busy = false, 350);
-    overlay.scrollTop = overlay.scrollHeight;
-    if (i >= seq.length) {
-      $('enHint').remove(); overlay.onclick = null;
-      setTimeout(() => {
-        $('enBtns').innerHTML = `<button id="again">다시 출격</button><button id="toTitle">처음으로</button>`;
-        $('again').onclick = () => { hideOverlay(); startRun(); };
-        $('toTitle').onclick = () => titleScreen();
-      }, 1200);
-    }
+  function advance() {
+    if (btns.childElementCount) return;                 // 대답을 고르는 중
+    if (cur && pos < cur.text.length) return finish();  // 타자 중이면 한 번에 보여준다
+    const next = queue.shift();
+    if (!next) return leave();
+    if (next.options) return choose(next.options);
+    cur = next; pos = 0;
+    talk.className = 'box ' + cur.who;
+    $('talkWho').textContent = SPEAKER[cur.who]; textEl.textContent = '';
+    type();
   }
-  overlay.onclick = next;
-  next();
+  function type() {
+    const ch = cur.text[pos++]; textEl.textContent += ch;
+    if (ch.trim() && pos % 2) tone(cur.who === 'hq' ? 260 : cur.who === 'me' ? 340 : 440, .03, 'square', .02);
+    if (pos >= cur.text.length) return finish();
+    timer = setTimeout(type, '.…,?'.includes(ch) ? 150 : 36);
+  }
+  function finish() {
+    clearTimeout(timer); pos = cur.text.length; textEl.textContent = cur.text;
+    talk.classList.add('wait');
+    if (cur.row) addRow(cur.row);
+    cur.row = null;
+  }
+  function addRow(row) {
+    const rep = $('report');
+    if (row === 'open') return rep.classList.add('show');
+    const d = document.createElement('div'); d.className = 'rrow ' + (row[2] || '');
+    row.slice(0, 2).forEach(v => { const s = document.createElement('span'); s.textContent = v; d.appendChild(s); });
+    rep.appendChild(d);
+  }
+  function choose(options) {
+    talk.classList.remove('wait');
+    options.forEach(([label, replies, then]) => {
+      const b = document.createElement('button'); b.textContent = label;
+      b.onclick = e => {
+        e.stopPropagation(); btns.textContent = ''; after = then || null;
+        queue.unshift({ who: 'me', text: label }, ...replies.map(([who, text]) => ({ who, text })));
+        cur = null; advance();
+      };
+      btns.appendChild(b);
+    });
+  }
+  function leave() {
+    overlay.onclick = null;
+    if (after === 'again') { hideOverlay(); startRun(); } else titleScreen();
+  }
+  overlay.onclick = advance;
+  advance();
 }
 
 // ---------- 시작 ----------
 sizeCanvas();
 S = { p: 0, angle: 0, state: 'idle', missiles: [], particles: [], flash: 0, cells: [], cols: 1, rows: 0 };
 requestAnimationFrame(frame);
-titleScreen();
+if (ENDING_PREVIEW) { run = { hp: 1, score: 31, hpShown: false, stage: 9 }; ending(); }
+else titleScreen();
 </script>
 </body>
 </html>
