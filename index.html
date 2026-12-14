@@ -105,6 +105,8 @@
   .rrow.lost span:last-child { color: var(--red); }
   .rrow.sum { border-bottom: 0; align-items: baseline; padding-top: 10px; }
   .rrow.sum span:last-child { font-size: clamp(30px, 8vw, 48px); line-height: 1.1; }
+  .rrow.blank { border-top: 1px solid #333; }
+  .rrow.blank span:last-child { width: 96px; border-bottom: 2px solid var(--fg); }
   #talk { width: min(640px, 100%); min-height: 132px; padding: 14px 18px; text-align: left; cursor: pointer; }
   #talkWho { font-size: 14px; color: var(--dim); margin-bottom: 6px; }
   #talk.hq #talkWho { color: var(--cyan); }
@@ -157,7 +159,8 @@ const STAGES = [
   [6, 6, 3, 90], [7, 7, 4, 85], [8, 8, 6, 85], [9, 9, 9, 80], [10, 10, 12, 80],
   [11, 11, 16, 75], [12, 12, 21, 70], [13, 13, 28, 62], [14, 14, 36, 55], [16, 16, 48, 48],
 ];
-const VILLAGES = ['솔뫼', '가람내', '나루터', '달내', '버들골', '새말', '윗담', '한들', '가마골', '너른들'];
+// 제주도 중산간의 실제 시골 마을. 게임 속 사건은 허구다. (고른 이유는 시나리오.md)
+const VILLAGES = ['송당리', '선흘리', '가시리'];
 
 // ---------- 저장 ----------
 const SAVE_KEY = 'defuse-save-v1';
@@ -722,7 +725,7 @@ function gameOver() {
 // ---------- 엔딩: 보고서에 서명하는 대화 ----------
 // 대본만 고치려면 endingScript()만 보면 된다. 줄거리와 설정은 '시나리오.md'에 있다.
 //   line(화자, 대사, 보고서에 적힐 줄)   화자: hq 본부 / clerk 기록병 / me 나(플레이어)
-//   ask([내 대답, [이어지는 대사...]], ...)   플레이어가 고르는 대답
+//   ask([내 대답, [[화자, 대사, 보고서 줄], ...]], ...)   플레이어가 고르는 대답
 const SPEAKER = { hq: '본부 (무전)', clerk: '기록병', me: '나' };
 function endingScript(st, score) {
   const D = [], n = v => v.toLocaleString('ko-KR');
@@ -730,81 +733,115 @@ function endingScript(st, score) {
   const ask = (...options) => D.push({ options });
   const soldiers = st.hpLost * SOLDIERS_PER_HP, civilians = st.bombed * CIVILIANS_PER_MISSILE;
 
+  // 대대장은 전부 알고 있다. 모르는 것은 이 일이 처음인 기록병과, 화면 앞의 플레이어다.
   // 1. 무전
   line('hq', '들리나. 열 번째 들판까지 길이 열렸다.');
   line('hq', '본대는 한 번도 멈추지 않았다. 전부 예정 시각 그대로다.');
-  ask(['본대?', [['hq', '네가 연 길로 지나간 부대 말이다. 시각을 맞추는 게 이 작전의 전부였다.'], ['hq', '잘했다. 쉬어라.']]],
-      ['감사합니다.', [['hq', '쉬어라. 보고서에 서명만 해 두고.']]]);
+  ask(['본대는 무사히 통과했습니까?', [['hq', '한 명도 안 다쳤다. 길이 깨끗하더군.'], ['hq', '보고서 올리고 쉬어라.']]],
+      ['예정대로 했을 뿐입니다.', [['hq', '그게 제일 어려운 거다. 보고서 올리고 쉬어라.']]]);
 
-  // 2. 보고서
-  line('clerk', '대대장님, 서명하실 보고서입니다. 숫자만 확인해 주시면 됩니다.', 'open');
-  if (score) {
-    line('clerk', `이번에 걷어낸 지뢰가 ${n(score)}개.`, ['이번에 걷어낸 지뢰', `${n(score)}개`]);
-    line('clerk', `그래서 취소된 미사일도 ${n(score)}발입니다.`, ['취소된 미사일', `${n(score)}발`]);
-  } else {
-    line('clerk', '이번에 걷어낸 지뢰는 없습니다.', ['이번에 걷어낸 지뢰', '0개']);
-    line('clerk', '그래서 취소된 미사일도 없습니다.', ['취소된 미사일', '0발']);
-  }
-  line('me', '취소라니?');
-  line('clerk', '지뢰 하나에 미사일이 한 발씩 배정돼 있었습니다.');
-  line('clerk', '본대가 지나갈 시각까지 사람이 걷어내지 못한 지뢰는, 미사일로 터뜨려서 길을 엽니다. 처음부터 그런 작전이었습니다.');
-  line('me', '그럼 그 미사일은……');
-  line('clerk', '저희 겁니다.');
+  // 2. 취소된 미사일
+  line('clerk', '대대장님, 작전 결과 보고서입니다. 제가 이 일은 처음이라, 맞게 적었는지 확인 부탁드립니다.', 'open');
+  line('me', '읽어 봐.');
+  line('clerk', `이번에 걷어낸 지뢰, ${n(score)}개.`, ['이번에 걷어낸 지뢰', `${n(score)}개`]);
+  line('clerk', `취소된 미사일, ${n(score)}발.`, ['취소된 미사일', `${n(score)}발`]);
+  line('clerk', '두 숫자가 똑같습니다. 제가 잘못 옮긴 겁니까?');
+  line('me', '맞게 적었어. 지뢰 하나에 한 발씩 잡아 둔 거니까. 사람이 걷어내면 그 한 발은 안 쏴.');
+  line('clerk', '못 걷어낸 지뢰는요?');
+  line('me', '본대가 지나갈 시각이 되면 쏜다. 그래야 길이 열리지.');
+  line('clerk', '……적이 쏜 줄 알았습니다.');
+  line('me', '우리 거야. 다음.');
 
   // 3. 하얀 불빛
-  line('me', '가운데에 하얀 불빛이 있었다.');
-  line('clerk', '유도등입니다. 미사일이 그걸 보고 찾아옵니다. 공병 한 분대가 들고 서 있었습니다.');
-  line('me', '왜 안 나왔지?');
-  line('clerk', '지뢰밭 한가운데였습니다. 길을 다 열어야 나올 수 있었습니다.');
   if (st.hpLost) {
-    line('clerk', `지금까지 돌아오지 못한 분대가 ${n(st.hpLost)}개. 상황판에서 한 칸씩 줄어들던 게 그겁니다.`, ['돌아오지 못한 공병', `${n(soldiers)}명`, 'lost']);
-    if (st.stepped) line('clerk', `그중 ${n(st.stepped)}개 분대는 미사일이 오기 전이었습니다. 열라고 하신 칸에 지뢰가 있었습니다.`);
-  } else line('clerk', '전원 걸어서 나왔습니다.', ['돌아오지 못한 공병', '0명']);
-  if (save.runs > 1) line('clerk', `그동안 부대는 ${n(save.runs - 1)}번 새로 꾸렸습니다.`);
+    line('clerk', `다음은 공병입니다. 상황판에서 ${n(st.hpLost)}칸이 줄었습니다.`);
+    line('me', `한 칸이 한 분대야. ${SOLDIERS_PER_HP}명씩 잡아.`);
+    line('clerk', `그럼…… ${n(soldiers)}명입니다.`, ['돌아오지 못한 공병', `${n(soldiers)}명`, 'lost']);
+    if (st.stepped) {
+      line('clerk', st.bombed ? `그중 ${n(st.stepped)}개 분대는 지뢰를 밟았습니다.` : '전부 지뢰를 밟은 분대입니다.');
+      line('me', '내가 열라고 한 칸이야. 그대로 적어.');
+    }
+    if (st.bombed) {
+      line('clerk', st.stepped ? '나머지는 미사일입니까?' : '전부 미사일입니까?');
+      line('me', '가운데에 하얀 불 있었지. 그걸 들고 있던 분대야. 미사일은 그 불빛을 보고 찾아가거든.');
+      line('clerk', '쏘기 전에 빼낼 수는 없었습니까?');
+      line('me', '지뢰밭 한가운데야. 길이 다 열려야 나온다.');
+      line('clerk', '그 분대도…… 알고 있었습니까?');
+      line('me', '물어보는 사람은 없었어.');
+    }
+  } else {
+    line('clerk', '다음은 공병입니다. 상황판에서 한 칸도 줄지 않았습니다.');
+    line('me', '전원 걸어서 나왔다는 뜻이야. 0명.', ['돌아오지 못한 공병', '0명']);
+  }
 
   // 4. 마을
-  line('clerk', '다음은 주민입니다.');
-  line('me', '주민? 들판이었잖아.');
-  line('clerk', `지도에는 들판이라고만 적혀 있습니다. ${VILLAGES.slice(0, 3).join(', ')}…… 원래는 전부 이름이 있는 마을입니다.`);
+  line('clerk', '주민을 적는 칸이 있습니다. 작전 지역은 들판이라고 되어 있는데요.');
+  line('me', `지도에만 그래. ${VILLAGES.join(', ')}…… 다 사람 살던 데야.`);
   if (st.bombed) {
-    line('clerk', '밤이라 캄캄한데 하얀 불이 하나 켜져 있으니까, 다들 그리로 모였습니다. 군인들 옆이면 안전할 줄 알고요.');
-    line('clerk', `떨어진 미사일이 모두 ${n(st.bombed)}발입니다.`, ['그 불빛에 모여 있던 주민', `${n(civilians)}명`, 'lost']);
-  } else line('clerk', '떨어진 미사일이 없어서, 여기는 적을 게 없습니다.', ['불빛에 모여 있던 주민', '0명']);
+    line('clerk', `떨어진 미사일이 모두 ${n(st.bombed)}발입니다. 주민은 몇 명으로 적습니까?`);
+    line('me', `한 발에 ${CIVILIANS_PER_MISSILE}명.`, ['불빛에 모여 있던 주민', `${n(civilians)}명`, 'lost']);
+    line('clerk', '……대피를 안 한 겁니까?');
+    line('me', '캄캄한데 불이 하나 켜져 있으면 다 그리로 모여. 군인 옆이면 안전할 줄 알고.');
+  } else {
+    line('clerk', '떨어진 미사일은 없습니다.');
+    line('me', '그럼 0명. 비워 두지 말고 0이라고 적어.', ['불빛에 모여 있던 주민', '0명']);
+  }
   if (st.potions) {
-    line('clerk', '그리고 부대가 전멸할 때마다 받으신 보급품 말입니다.');
-    line('clerk', "'알파'는 보충병입니다. 지나온 마을에서 한 분대씩 데려왔습니다.", ['보급품 알파', `끌려온 주민 ${n(st.potions * SOLDIERS_PER_HP)}명`]);
-    line('me', '……브라보는?');
-    line('clerk', '알파의 가족들입니다. 지뢰 묻힌 자리를 짚어 주면 아들을 돌려보내겠다고 했습니다.', ['보급품 브라보', `지뢰를 짚은 주민 ${n(st.mags)}명`]);
-    line('me', '돌려보냈나?');
-    line('clerk', '……다음 장 넘기겠습니다.');
+    line('clerk', '부대가 전멸할 때마다 받으신 보급품은 어디에 적습니까? 알파하고 브라보입니다.');
+    line('me', '인원란에.');
+    line('clerk', '……물자가 아닙니까?');
+    line('me', '알파는 보충병이야. 지나온 마을에서 한 분대씩 데려왔어.', ['보급품 알파', `끌려온 주민 ${n(st.potions * SOLDIERS_PER_HP)}명`]);
+    line('clerk', '브라보는요?');
+    line('me', '그 가족들. 지뢰 묻힌 자리를 짚으면 아들을 돌려보내 준다고 했지.', ['보급품 브라보', `지뢰를 짚은 주민 ${n(st.mags)}명`]);
+    line('clerk', '돌려보내셨습니까?');
+    line('me', '다음 장.');
   }
 
   // 5. 빈칸과 깜빡임
   if (st.idleFields) {
-    line('clerk', `지시 사항이 비어 있는 보고서가 ${n(st.idleFields)}장 있습니다.`, ['아무 지시가 없던 들판', `${n(st.idleFields)}곳`]);
-    line('me', '그래도 길은 열렸잖아.');
-    line('clerk', '네. 지시가 없으면 시각이 되는 대로 쏘니까요.');
+    line('clerk', `지시 사항이 비어 있는 보고서가 ${n(st.idleFields)}장 있습니다. 옮기다가 빠진 겁니까?`, ['아무 지시가 없던 들판', `${n(st.idleFields)}곳`]);
+    line('me', '아니. 지시를 안 했어.');
+    line('clerk', '그런데 전부 정복으로 되어 있습니다.');
+    line('me', '가만히 있어도 시각이 되면 쏘니까.');
   }
   if (st.hurry) {
-    line('clerk', `유도등이 깜빡인 기록도 ${n(st.hurry)}번 있습니다. 본부는 그걸 '지금 쏴도 된다'는 신호로 읽습니다.`, ['발사를 재촉한 신호', `${n(st.hurry)}번`]);
-    line('clerk', '불을 들고 있던 분대가 그랬을 리는 없어서 여쭤봅니다. 대대장님이 누르셨습니까?');
-    ask(['내가 눌렀다.', [['clerk', '……그렇게 적겠습니다.']]],
-        ['기억나지 않는다.', [['clerk', '그렇게 적겠습니다. 다들 그렇게 적습니다.']]]);
+    line('clerk', `유도등이 깜빡인 기록이 ${n(st.hurry)}번 있습니다. 고장입니까?`);
+    line('me', '신호야. 지금 쏴도 된다는.', ['발사를 재촉한 신호', `${n(st.hurry)}번`]);
+    line('clerk', '아직 시각이 남아 있었습니다. 사유는 뭐라고 적습니까?');
+    ask(['기다릴 이유가 없었어.', [['clerk', '……그대로 적겠습니다.']]],
+        ['어차피 결과는 같아.', [['clerk', '……네. 결과는 같습니다.']]]);
   }
 
-  // 6. 합계
+  // 6. 합계와 서명
   const total = soldiers + civilians;
-  if (total) line('clerk', '합치면 이렇습니다.', ['합계', `${n(total)}명`, 'lost sum']);
-  else line('clerk', '합치면 0명. 이런 보고서는 처음 써 봅니다.', ['합계', '0명', 'sum']);
-  if (st.defused) {
-    line('clerk', `대대장님이 지금까지 걷어낸 지뢰가 ${n(st.defused)}개니까, ${n(st.defused)}발은 쏘지 않았습니다.`);
-    line('clerk', '상황판 맨 위에 떠 있던 그 숫자요. 이 보고서에서 사람이 산 칸은 거기뿐입니다.');
+  if (total) {
+    line('clerk', `합치면…… ${n(total)}명입니다. 이게 맞습니까?`, ['합계', `${n(total)}명`, 'lost sum']);
+    line('me', '맞아.');
+  } else {
+    line('clerk', '합치면 0명입니다. 제가 잘못 적은 겁니까?', ['합계', '0명', 'sum']);
+    line('me', '아니. 맞게 적었어.');
   }
+  if (st.defused) {
+    line('clerk', `상황판 맨 위에 올라가던 숫자를 다 더하면, 지금까지 ${n(st.defused)}발을 안 쐈습니다.`);
+    line('clerk', '그만큼은 산 사람이 있을 텐데, 어디에 적습니까?');
+  } else line('clerk', '죽은 사람만 적혀 있습니다. 산 사람은 어디에 적습니까?');
+  line('me', '산 사람 적는 칸은 없어.');
   line('hq', '아직 거기 있나. 새 지도가 도착했다. 들판이 열 개 더 있다.');
-  line('clerk', '서명은 맨 아래에 하시면 됩니다.');
+  line('hq', '보고서에 서명해서 올려라. 그래야 다음 미사일이 배정된다.');
+  line('clerk', '……서명은 맨 아래에 하시면 됩니다.');
   D.push({ options: [
-    ['서명한다', [['clerk', `감사합니다. 첫 번째 들판은 ${VILLAGES[0]}입니다.`]], 'again'],
-    ['서명하지 않는다', [['clerk', '알겠습니다. 빈칸으로 올리겠습니다.'], ['clerk', '……그래도 본대는 예정대로 출발할 겁니다.']], 'title'],
+    ['서명했다. 가져가.', [['clerk', '……첫 번째 들판부터 배정됐습니다.']], 'again'],
+    // 거부의 근거: 보고서에 빠진 칸이 있다. 거부의 결과: 미사일이 배정되지 않아 본대가 처음으로 멈춘다.
+    ['서명 못 해. 빠진 칸이 있어.', [
+      ['clerk', '어느 칸입니까?'],
+      ['me', '산 사람 적는 칸.', ['산 사람', '', 'blank']],
+      ['clerk', '……서명이 없으면 미사일이 배정되지 않습니다. 본대가 예정 시각에 출발하지 못합니다.'],
+      ['me', '그럼 기다려야지.'],
+      ['clerk', '칸은 만들었습니다. 몇 명으로 적습니까?'],
+      ['me', '이번에는 가서 세어 와.'],
+      ['hq', '본대가 멈췄다. 무슨 일인가.'],
+      ['me', '......사람을 세고 있습니다.'],
+    ], 'title'],
   ] });
   return D;
 }
@@ -856,7 +893,7 @@ function ending() {
       const b = document.createElement('button'); b.textContent = label;
       b.onclick = e => {
         e.stopPropagation(); btns.textContent = ''; after = then || null;
-        queue.unshift({ who: 'me', text: label }, ...replies.map(([who, text]) => ({ who, text })));
+        queue.unshift({ who: 'me', text: label }, ...replies.map(([who, text, row]) => ({ who, text, row })));
         cur = null; advance();
       };
       btns.appendChild(b);
