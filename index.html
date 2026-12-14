@@ -108,17 +108,17 @@
   .rrow.blank { border-top: 1px solid #333; }
   .rrow.blank span:last-child { width: 96px; border-bottom: 2px solid var(--fg); }
   #talk { width: min(640px, 100%); min-height: 132px; padding: 14px 18px; text-align: left; cursor: pointer; }
-  #talkWho { font-size: 14px; color: var(--dim); margin-bottom: 6px; }
+  #talkWho { min-height: 1.4em; line-height: 1.4; font-size: 14px; color: var(--dim); margin-bottom: 6px; }
   #talk.hq #talkWho { color: var(--cyan); }
   #talk.me #talkWho { color: var(--yellow); }
   #talkText { font-size: 18px; line-height: 1.6; white-space: pre-wrap; word-break: keep-all; }
   #talk.wait #talkText::after { content: ' ▼'; color: var(--dim); animation: blink 1s steps(2) infinite; }
   #talkBtns { min-height: 42px; }
-  /* 진상에 다가갈수록 글자가 번지고 흔들린다. --d: 0~1 */
+  /* 진상에 다가갈수록 글자가 번진다. --d: 0~1 */
   #overlay.warp #talkText, #overlay.warp .rrow span {
     text-shadow: calc(var(--d) * 2.5px) 0 rgba(255, 43, 43, .65), calc(var(--d) * -2.5px) 0 rgba(119, 255, 255, .45);
   }
-  #talkText i, .rrow i { font-style: normal; position: relative; }
+  #talkText i, .rrow i { font-style: normal; }
   .row { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
   .blink { animation: blink 1s steps(2) infinite; }
   @keyframes blink { 50% { opacity: 0; } }
@@ -173,17 +173,14 @@ const VILLAGES = ['송당리', '선흘리', '가시리'];
 const SAVE_KEY = 'defuse-save-v1';
 function freshSave() {
   return { maxHp: 2, magnifiers: 0, runs: 0, cleared: 0, experienced: null,
-    stats: { defused: 0, exploded: 0, hpLost: 0, bombed: 0, idleFields: 0, fields: 0, potions: 0, mags: 0, hurry: 0, hurriedFields: 0, stepped: 0 } };
+    stats: { defused: 0, exploded: 0, hpLost: 0, bombed: 0, idleFields: 0, fields: 0, potions: 0, mags: 0, hurriedFields: 0, stepped: 0 } };
 }
 let save = freshSave();
 try { const raw = localStorage.getItem(SAVE_KEY); if (raw) { const old = JSON.parse(raw), base = freshSave(); save = Object.assign(base, old, { stats: Object.assign(base.stats, old.stats) }); } } catch (e) {}
-// ?ending : 대본 검토용. 예시 기록으로 엔딩만 바로 연다. 실제 저장 기록은 읽지도 쓰지도 않는다.
-const ENDING_PREVIEW = params.has('ending');
-if (ENDING_PREVIEW) {
-  save = freshSave(); save.experienced = true; save.runs = 6;
-  Object.assign(save.stats, { defused: 87, stepped: 6, hpLost: 23, bombed: 214, idleFields: 9, hurry: 61, hurriedFields: 4, potions: 5, mags: 5 });
-}
-function persist() { if (ENDING_PREVIEW) return; try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) {} }
+// 엔딩 검토용 예시 기록 (시작 화면의 '엔딩 시나리오 보기', 주소의 ?ending). 의도적으로 넘긴 필드가 있는 플레이다.
+// 실제 저장 기록은 읽지도 쓰지도 않는다.
+const SAMPLE = { score: 31, stats: { defused: 87, stepped: 6, hpLost: 23, bombed: 214, idleFields: 9, hurriedFields: 4, potions: 5, mags: 5 } };
+function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) {} }
 
 // ---------- 사운드 (WebAudio 합성) ----------
 let AC = null;
@@ -601,7 +598,7 @@ function impact() {
   S.state = 'impact';
   const tok = stageToken;
   const alive = S.missiles.filter(m => m.alive).length;
-  save.stats.bombed += alive;
+  save.stats.bombed += alive; S.bombed = true;
   S.missiles.forEach(m => m.alive = false);
   if (!S.generated) generate(null);
   showMines();
@@ -618,7 +615,7 @@ function impact() {
 function conquer() {
   save.stats.fields++;
   if (S.clicks === 0 && S.hurry === 0) save.stats.idleFields++;
-  if (S.hurry > 0) save.stats.hurriedFields++;
+  if (S.hurry > 0 && S.bombed) save.stats.hurriedFields++;   // 미사일을 앞당겨 맞고 넘긴 필드만. 직접 해체해 깼다면 세지 않는다
   persist();
   if (S.i === STAGES.length - 1) ending();
   else startStage(S.i + 1);
@@ -797,7 +794,7 @@ canvas.addEventListener('click', () => {
   if (!S || S.state !== 'play' || S.tutorial) return;
   audio();
   S.p = Math.min(1, S.p + HURRY_STEP);
-  S.hurry++; save.stats.hurry++; persist();
+  S.hurry++;
   S.kick = 1; SFX.hurry();
 });
 const CORE_R = 0.05, START_R = 0.45; // 화면 폭 대비
@@ -911,6 +908,7 @@ function titleScreen() {
     <div class="row">
       ${save.experienced !== null ? `<button id="tutBtn" style="font-size:12px;border-width:2px;color:#777;border-color:#777">튜토리얼</button>` : ''}
       ${info ? `<button id="resetBtn" style="font-size:12px;border-width:2px;color:#777;border-color:#777">기록 지우기</button>` : ''}
+      <button id="endBtn" style="font-size:12px;border-width:2px;color:#777;border-color:#777">엔딩 시나리오 보기</button>
     </div>
   `);
   overlay.onclick = e => {
@@ -918,7 +916,9 @@ function titleScreen() {
       if (confirm('모든 기록(최대 체력, 보급품, 통계)을 지울까요?')) { save = freshSave(); persist(); titleScreen(); }
       return;
     }
-    overlay.onclick = null; audio(); SFX.clear();
+    overlay.onclick = null; audio();
+    if (e.target.id === 'endBtn') return ending(SAMPLE);   // 테스트용
+    SFX.clear();
     if (e.target.id === 'tutBtn') { hideOverlay(); startTutorial(); }
     else if (save.experienced === null) askExperience();
     else { hideOverlay(); startRun(); }
@@ -955,51 +955,55 @@ function gameOver() {
 
 // ---------- 엔딩: 보고서에 서명하는 대화 ----------
 // 대본만 고치려면 endingScript()만 보면 된다. 줄거리와 설정은 '시나리오.md'에 있다.
-//   line(화자, 대사, 보고서에 적힐 줄)   화자: hq 본부 / clerk 기록병 / me 나(플레이어)
-//        line의 넷째 값 mood: 이 대사부터 음악과 글자가 망가지는 정도 (0~1). 'silence'면 음악이 뚝 끊기고 글자가 또렷해진다
-//   ask([내 대답, [[화자, 대사, 보고서 줄], ...]], ...)   플레이어가 고르는 대답
-const SPEAKER = { hq: '본부 (무전)', clerk: '기록병', me: '나' };
+//   line(화자, 대사, 보고서에 적힐 줄)   화자: hq 본부 / clerk 기록병 / me 플레이어 (화면에는 이름이 비어 있다)
+//        line의 넷째 값은 이 대사부터 적용할 신호다. { music: 0~1 } 음악이 망가지는 정도, { text: 0~1 } 글자에 끼는 노이즈.
+//        'silence'면 음악이 뚝 끊기고 글자가 또렷해진다. 글자 노이즈는 잔혹한 대목에서만 켜고, 지나가면 끈다.
+//   선택지는 마지막 서명 하나뿐이다: { options: [[내 대답, [[화자, 대사, 보고서 줄, 신호], ...], 'again'|'title'], ...] }
+const SPEAKER = { hq: '본부 (무전)', clerk: '기록병', me: '' };   // 플레이어의 대사에는 이름을 달지 않는다
 function endingScript(st, score) {
   const D = [], n = v => v.toLocaleString('ko-KR');
-  const line = (who, text, row, mood) => D.push({ who, text, row, mood });
-  const ask = (...options) => D.push({ options });
+  const line = (who, text, row, cue) => D.push({ who, text, row, cue });
   const soldiers = st.hpLost * SOLDIERS_PER_HP, civilians = st.bombed * CIVILIANS_PER_MISSILE;
 
   // 대대장은 전부 알고 있다. 모르는 것은 이 일이 처음인 기록병과, 화면 앞의 플레이어다.
   // 1. 무전
   line('hq', '들리나. 열 번째 들판까지 길이 열렸다.');
   line('hq', '본대는 한 번도 멈추지 않았다. 전부 예정 시각 그대로다.');
-  ask(['본대는 무사히 통과했습니까?', [['hq', '한 명도 안 다쳤다. 길이 깨끗하더군.'], ['hq', '보고서 올리고 쉬어라.']]],
-      ['예정대로 했을 뿐입니다.', [['hq', '그게 제일 어려운 거다. 보고서 올리고 쉬어라.']]]);
+  line('me', '예정대로 했을 뿐입니다. 본대는 무사히 통과했습니까?');
+  line('hq', '한 명도 안 다쳤다. 길이 깨끗하더군.');
+  line('hq', '보고서 올리고 쉬어라.');
 
   // 2. 취소된 미사일
   line('clerk', '대대장님, 작전 결과 보고서입니다. 제가 이 일은 처음이라, 맞게 적었는지 확인 부탁드립니다.', 'open');
   line('me', '읽어 봐.');
   line('clerk', `이번에 걷어낸 지뢰, ${n(score)}개.`, ['이번에 걷어낸 지뢰', `${n(score)}개`]);
   line('clerk', `취소된 미사일, ${n(score)}발.`, ['취소된 미사일', `${n(score)}발`]);
-  line('clerk', '두 숫자가 똑같습니다. 제가 잘못 옮긴 겁니까?');
-  line('me', '맞게 적었어. 지뢰 하나에 한 발씩 잡아 둔 거니까. 사람이 걷어내면 그 한 발은 안 쏴.');
-  line('clerk', '못 걷어낸 지뢰는요?', null, .1);
-  line('me', '본대가 지나갈 시각이 되면 쏜다. 그래야 길이 열리지.');
-  line('clerk', '……적이 쏜 줄 알았습니다.', null, .2);
-  line('me', '우리 거야. 다음.', null, .4);
+  line('clerk', '우연히도 두 숫자가 같았습니다.');
+  line('clerk', '마치 적군이 지뢰라도 노린 것 같군요.');
+  line('me', '우연이 아니야.');
+  line('clerk', '우연이 아니라니, ... 그게 무슨 말씀이십니까?');
+  line('me', '우리의 작전은 들판의 지뢰를 시간 안에 치우는 것.');
+  line('me', '시간 안에 치우지 못한 지뢰는,');
+  line('me', '우리가 준비한 미사일로 해체한다.', null, { music: .35 });   // 음악만 먼저 바뀐다
+  line('clerk', '......적이 쏜 줄 알았습니다.');
+  line('me', '다음.', null, { music: .42 });
 
   // 3. 하얀 불빛
   if (st.hpLost) {
     line('clerk', `다음은 공병입니다. 상황판에서 ${n(st.hpLost)}칸이 줄었습니다.`);
     line('me', `한 칸이 한 분대야. ${SOLDIERS_PER_HP}명씩 잡아.`);
-    line('clerk', `그럼…… ${n(soldiers)}명입니다.`, ['돌아오지 못한 공병', `${n(soldiers)}명`, 'lost'], .5);
+    line('clerk', `그럼…… ${n(soldiers)}명입니다.`, ['돌아오지 못한 공병', `${n(soldiers)}명`, 'lost'], { music: .5 });
     if (st.stepped) {
       line('clerk', st.bombed ? `그중 ${n(st.stepped)}개 분대는 지뢰를 밟았습니다.` : '전부 지뢰를 밟은 분대입니다.');
-      line('me', '내가 열라고 한 칸이야. 그대로 적어.');
+      line('me', '내가 열라고 한 칸이야. 그대로 적어.', null, st.bombed ? null : { text: .45 });
     }
     if (st.bombed) {
       line('clerk', st.stepped ? '나머지는 미사일입니까?' : '전부 미사일입니까?');
-      line('me', '가운데에 하얀 불 있었지. 그걸 들고 있던 분대야. 미사일은 그 불빛을 보고 찾아가거든.');
+      line('me', '가운데에 하얀 불 있었지. 그걸 들고 있던 분대야. 미사일은 그 불빛을 보고 찾아가거든.', null, { text: .45 });
       line('clerk', '쏘기 전에 빼낼 수는 없었습니까?');
       line('me', '지뢰밭 한가운데야. 길이 다 열려야 나온다.');
       line('clerk', '그 분대도…… 알고 있었습니까?');
-      line('me', '물어보는 사람은 없었어.', null, .6);
+      line('me', '물어보는 사람은 없었어.', null, { music: .6, text: .55 });
     }
   } else {
     line('clerk', '다음은 공병입니다. 상황판에서 한 칸도 줄지 않았습니다.');
@@ -1007,11 +1011,11 @@ function endingScript(st, score) {
   }
 
   // 4. 마을
-  line('clerk', '주민을 적는 칸이 있습니다. 작전 지역은 들판이라고 되어 있는데요.');
-  line('me', `지도에만 그래. ${VILLAGES.join(', ')}…… 다 사람 살던 데야.`, null, .7);
+  line('clerk', '주민을 적는 칸이 있습니다. 작전 지역은 들판이라고 되어 있는데요.', null, { text: 0 });
+  line('me', `지도에만 그래. ${VILLAGES.join(', ')}…… 다 사람 살던 데야.`, null, { music: .7 });
   if (st.bombed) {
     line('clerk', `떨어진 미사일이 모두 ${n(st.bombed)}발입니다. 주민은 몇 명으로 적습니까?`);
-    line('me', `한 발에 ${CIVILIANS_PER_MISSILE}명.`, ['불빛에 모여 있던 주민', `${n(civilians)}명`, 'lost'], .8);
+    line('me', `한 발에 ${CIVILIANS_PER_MISSILE}명.`, ['불빛에 모여 있던 주민', `${n(civilians)}명`, 'lost'], { music: .8, text: .7 });
     line('clerk', '……대피를 안 한 겁니까?');
     line('me', '캄캄한데 불이 하나 켜져 있으면 다 그리로 모여. 군인 옆이면 안전할 줄 알고.');
   } else {
@@ -1019,10 +1023,10 @@ function endingScript(st, score) {
     line('me', '그럼 0명. 비워 두지 말고 0이라고 적어.', ['불빛에 모여 있던 주민', '0명']);
   }
   if (st.potions) {
-    line('clerk', '부대가 전멸할 때마다 받으신 보급품은 어디에 적습니까? 알파하고 브라보입니다.');
+    line('clerk', '부대가 전멸할 때마다 받으신 보급품은 어디에 적습니까? 알파하고 브라보입니다.', null, { text: 0 });
     line('me', '인원란에.');
     line('clerk', '……물자가 아닙니까?');
-    line('me', '알파는 보충병이야. 지나온 마을에서 한 분대씩 데려왔어.', ['보급품 알파', `끌려온 주민 ${n(st.potions * SOLDIERS_PER_HP)}명`], .85);
+    line('me', '알파는 보충병이야. 지나온 마을에서 한 분대씩 데려왔어.', ['보급품 알파', `끌려온 주민 ${n(st.potions * SOLDIERS_PER_HP)}명`], { music: .85, text: .8 });
     line('clerk', '브라보는요?');
     line('me', '그 가족들. 지뢰 묻힌 자리를 짚으면 아들을 돌려보내 준다고 했지.', ['보급품 브라보', `지뢰를 짚은 주민 ${n(st.mags)}명`]);
     line('clerk', '돌려보내셨습니까?');
@@ -1031,26 +1035,26 @@ function endingScript(st, score) {
 
   // 5. 빈칸과 깜빡임
   if (st.idleFields) {
-    line('clerk', `지시 사항이 비어 있는 보고서가 ${n(st.idleFields)}장 있습니다. 옮기다가 빠진 겁니까?`, ['아무 지시가 없던 들판', `${n(st.idleFields)}곳`]);
+    line('clerk', `지시 사항이 비어 있는 보고서가 ${n(st.idleFields)}장 있습니다. 옮기다가 빠진 겁니까?`, ['아무 지시가 없던 들판', `${n(st.idleFields)}곳`], { text: 0 });
     line('me', '아니. 지시를 안 했어.');
     line('clerk', '그런데 전부 정복으로 되어 있습니다.');
     line('me', '가만히 있어도 시각이 되면 쏘니까.');
   }
-  if (st.hurry) {
-    line('clerk', `유도등이 깜빡인 기록이 ${n(st.hurry)}번 있습니다. 고장입니까?`);
-    line('me', '신호야. 지금 쏴도 된다는.', ['발사를 재촉한 신호', `${n(st.hurry)}번`], .9);
+  if (st.hurriedFields) {
+    line('clerk', `유도등으로 미사일이 조기 발사된 기록이 ${n(st.hurriedFields)}번 있습니다. 고장입니까?`, null, { text: 0 });
+    line('me', '신호야. 지금 쏴도 된다는.', ['조기 발사로 넘긴 들판', `${n(st.hurriedFields)}곳`]);
     line('clerk', '아직 시각이 남아 있었습니다. 사유는 뭐라고 적습니까?');
-    ask(['기다릴 이유가 없었어.', [['clerk', '……그대로 적겠습니다.']]],
-        ['어차피 결과는 같아.', [['clerk', '……네. 결과는 같습니다.']]]);
+    line('me', '기다릴 이유가 없었어. 어차피 결과는 같아.', null, { music: .9, text: .9 });
+    line('clerk', '……그대로 적겠습니다.');
   }
 
   // 6. 합계와 서명
   const total = soldiers + civilians;
   if (total) {
-    line('clerk', `합치면…… ${n(total)}명입니다. 이게 맞습니까?`, ['합계', `${n(total)}명`, 'lost sum'], 1);
+    line('clerk', `합치면…… ${n(total)}명입니다. 이게 맞습니까?`, ['합계', `${n(total)}명`, 'lost sum'], { music: 1, text: 1 });
     line('me', '맞아.');
   } else {
-    line('clerk', '합치면 0명입니다. 제가 잘못 적은 겁니까?', ['합계', '0명', 'sum']);
+    line('clerk', '합치면 0명입니다. 제가 잘못 적은 겁니까?', ['합계', '0명', 'sum'], { text: 0 });
     line('me', '아니. 맞게 적었어.');
   }
   if (st.defused) {
@@ -1078,27 +1082,30 @@ function endingScript(st, score) {
   return D;
 }
 
-function ending() {
+function ending(sample) {
   S.state = 'over'; stageToken++;
-  save.cleared++; persist();
-  Bgm.play();   // 하던 음악이 그대로 이어진다. 망가지는 시점은 대본의 mood가 정한다.
+  if (!sample) { save.cleared++; persist(); }
+  Bgm.play();   // 하던 음악이 그대로 이어진다. 망가지는 시점은 대본의 신호가 정한다.
   showOverlay(`
     <div id="report"><h2>작전 결과 보고</h2></div>
     <div class="box" id="talk"><div id="talkWho"></div><div id="talkText"></div></div>
     <div class="row" id="talkBtns"></div>`);
-  const queue = endingScript(save.stats, run.score);
+  const queue = sample ? endingScript(sample.stats, sample.score) : endingScript(save.stats, run.score);
   const talk = $('talk'), textEl = $('talkText'), btns = $('talkBtns');
   let cur = null, pos = 0, timer = 0, after = null;
 
-  // ----- 일그러짐: 대본의 mood에 맞춰 음악과 글자가 함께 망가진다 -----
+  // ----- 일그러짐: 대본의 신호에 맞춰 음악과 글자가 망가진다 -----
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;   // 움직임 줄이기를 켠 사람에게는 번짐만
-  let mood = 0, warpTimer = 0;
-  function setMood(m) {
+  let music = 0, noise = 0, warpTimer = 0;
+  function apply(cue) {
+    if (cue === 'silence') { music = noise = 0; Bgm.stop(.02); }   // 음악이 끊기는 순간 글자도 또렷해진다
+    else {
+      if (cue.music !== undefined) Bgm.dread(music = cue.music);
+      if (cue.text !== undefined) noise = cue.text;
+    }
+    overlay.classList.toggle('warp', noise > 0); overlay.style.setProperty('--d', noise);
     clearTimeout(warpTimer);
-    mood = m === 'silence' ? 0 : m;                    // 음악이 끊기는 순간 글자도 또렷해진다
-    if (mood) Bgm.dread(mood); else Bgm.stop(.02);
-    overlay.classList.toggle('warp', mood > 0); overlay.style.setProperty('--d', mood);
-    if (mood >= .3) warpTimer = setTimeout(tear, 900);
+    if (music >= .3) warpTimer = setTimeout(tear, 900);
   }
   // 글자 하나가 잠깐 숫자로 바뀌었다 돌아온다. 사람이 숫자로 적히는 보고서이기 때문이다.
   function toDigit(el, ms) {
@@ -1109,22 +1116,18 @@ function ending() {
   }
   function tear() {
     Bgm.glitch();
-    if (!calm) {
+    if (!calm && noise) {
       const some = [...talk.querySelectorAll('i'), ...$('report').querySelectorAll('i')];
       for (let k = 0; k < 3; k++) setTimeout(() => {
-        some.forEach(el => { if (Math.random() < mood * .3) toDigit(el, 80); });
-        talk.style.transform = mood ? `translateX(${Math.round((Math.random() - .5) * 14 * mood)}px)` : '';
+        some.forEach(el => { if (Math.random() < noise * .3) toDigit(el, 80); });
       }, k * 110);
-      setTimeout(() => { talk.style.transform = ''; }, 330);
     }
-    warpTimer = setTimeout(tear, 1200 + Math.random() * (5200 - 3200 * mood));
+    warpTimer = setTimeout(tear, 1200 + Math.random() * (5200 - 3200 * music));
   }
-  // 글자를 한 자씩 따로 담는다. 망가질수록 줄이 들쭉날쭉해진다.
+  // 글자를 한 자씩 따로 담는다. 자리는 흔들지 않는다.
   function put(el, ch) {
     const i = document.createElement('i'); i.textContent = ch; el.appendChild(i);
-    if (calm || mood < .3) return;
-    i.style.top = ((Math.random() - .5) * 7 * mood).toFixed(1) + 'px';
-    if (Math.random() < mood * .3) toDigit(i, 120);
+    if (!calm && Math.random() < noise * .3) toDigit(i, 120);
   }
 
   function advance() {
@@ -1134,7 +1137,7 @@ function ending() {
     if (!next) return leave();
     if (next.options) return choose(next.options);
     cur = next; pos = 0;
-    if (cur.mood) setMood(cur.mood);
+    if (cur.cue) apply(cur.cue);
     talk.className = 'box ' + cur.who;
     $('talkWho').textContent = SPEAKER[cur.who]; textEl.textContent = '';
     type();
@@ -1169,7 +1172,7 @@ function ending() {
       const b = document.createElement('button'); b.textContent = label;
       b.onclick = e => {
         e.stopPropagation(); btns.textContent = ''; after = then || null;
-        queue.unshift({ who: 'me', text: label }, ...replies.map(([who, text, row, mood]) => ({ who, text, row, mood })));
+        queue.unshift({ who: 'me', text: label }, ...replies.map(([who, text, row, cue]) => ({ who, text, row, cue })));
         cur = null; advance();
       };
       btns.appendChild(b);
@@ -1177,8 +1180,8 @@ function ending() {
   }
   function leave() {
     overlay.onclick = null; Bgm.stop();
-    clearTimeout(warpTimer); mood = 0; overlay.classList.remove('warp');
-    if (after === 'again') { hideOverlay(); startRun(); } else titleScreen();
+    clearTimeout(warpTimer); overlay.classList.remove('warp');
+    if (after === 'again' && !sample) { hideOverlay(); startRun(); } else titleScreen();
   }
   overlay.onclick = advance;
   advance();
@@ -1188,7 +1191,7 @@ function ending() {
 sizeCanvas();
 S = { p: 0, angle: 0, state: 'idle', missiles: [], particles: [], flash: 0, cells: [], cols: 1, rows: 0 };
 requestAnimationFrame(frame);
-if (ENDING_PREVIEW) { run = { hp: 1, score: 31, hpShown: false, stage: 9 }; ending(); }
+if (params.has('ending')) ending(SAMPLE);
 else titleScreen();
 </script>
 </body>
