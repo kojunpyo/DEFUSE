@@ -105,11 +105,11 @@
   .rrow.lost span:last-child { color: var(--red); }
   .rrow.sum { border-bottom: 0; align-items: baseline; padding-top: 10px; }
   .rrow.sum span:last-child { font-size: clamp(30px, 8vw, 48px); line-height: 1.1; }
-  .rrow.blank { border-top: 1px solid #333; }
-  .rrow.blank span:last-child { width: 96px; border-bottom: 2px solid var(--fg); }
   #talk { width: min(640px, 100%); min-height: 132px; padding: 14px 18px; text-align: left; cursor: pointer; }
   #talkWho { min-height: 1.4em; line-height: 1.4; font-size: 14px; color: var(--dim); margin-bottom: 6px; }
-  #talk.hq #talkWho { color: var(--cyan); }
+  #talk.hq #talkWho, #talk.radio #talkWho { color: var(--cyan); }
+  #overlay.onfield #report { visibility: hidden; }
+  #overlay.onfield #talk { border-color: transparent; }
   #talk.me #talkWho { color: var(--yellow); }
   #talkText { font-size: 18px; line-height: 1.6; white-space: pre-wrap; word-break: keep-all; }
   #talk.wait #talkText::after { content: ' ▼'; color: var(--dim); animation: blink 1s steps(2) infinite; }
@@ -201,7 +201,9 @@ let save = freshSave();
 try { const raw = localStorage.getItem(SAVE_KEY); if (raw) { const old = JSON.parse(raw), base = freshSave(); save = Object.assign(base, old, { stats: Object.assign(base.stats, old.stats) }); } } catch (e) {}
 // 엔딩 검토용 예시 기록 (시작 화면의 '엔딩 시나리오 보기', 주소의 ?ending). 의도적으로 넘긴 필드가 있는 플레이다.
 // 실제 저장 기록은 읽지도 쓰지도 않는다.
-const SAMPLE = { score: 31, stats: { defused: 87, stepped: 6, hpLost: 23, bombed: 214, idleFields: 9, hurriedFields: 4, potions: 5, mags: 5 } };
+const SAMPLE = { score: 31, stats: { defused: 87, stepped: 6, hpLost: 23, bombed: 214, idleFields: 9, hurriedFields: 4, potions: 5, mags: 5 },
+  log: [[3, 0], [4, 0], [6, 0], [9, 0], [9, 3], [0, 16, 1], [0, 21, 1], [0, 28, 1], [0, 36, 0, 37], [0, 48, 0, 31]]
+    .map(([defused, hit, idle, early]) => ({ defused, stepped: 0, hit, idle: !!idle, early: early || 0 })) };
 function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) {} }
 
 // ---------- 사운드 (WebAudio 합성) ----------
@@ -469,7 +471,7 @@ let magMode = false;
 
 function startRun() {
   save.runs++; persist(); Bgm.play();
-  run = { hp: save.maxHp, score: 0, hpShown: false, stage: 0 };
+  run = { hp: save.maxHp, score: 0, hpShown: false, stage: 0, log: [] };   // log: 이번 출격의 들판별 기록. 엔딩에서 다시 읽는다
   $('hpwrap').classList.remove('show'); app.classList.remove('tutorial');
   updateScore();
   startStage(0);
@@ -670,7 +672,7 @@ function clearStage() {
 function impact() {
   S.state = 'impact';
   const tok = stageToken;
-  const alive = S.missiles.filter(m => m.alive).length;
+  const alive = S.missiles.filter(m => m.alive).length; S.hit = alive;
   save.stats.bombed += alive; S.bombed = true;
   S.missiles.forEach(m => m.alive = false);
   if (!S.generated) generate(null);
@@ -687,8 +689,10 @@ function impact() {
 // 정복: 해체로든 폭격으로든, 필드는 '정복'된다.
 function conquer() {
   save.stats.fields++;
-  if (S.clicks === 0 && S.hurry === 0) save.stats.idleFields++;
-  if (S.hurry > 0 && S.bombed) save.stats.hurriedFields++;   // 미사일을 앞당겨 맞고 넘긴 필드만. 직접 해체해 깼다면 세지 않는다
+  if (S.clicks === 0 && S.hurry < HURRY_MIN) save.stats.idleFields++;
+  run.log.push({ defused: S.defused, stepped: S.exploded, hit: S.hit || 0, idle: S.clicks === 0 && S.hurry < HURRY_MIN,
+    early: S.bombed && S.hurry >= HURRY_MIN ? Math.round(Math.min(1, S.hurry * HURRY_STEP) * S.T) : 0 });   // early: 유도등 신호로 앞당긴 시간(초)
+  if (S.hurry >= HURRY_MIN && S.bombed) save.stats.hurriedFields++;   // 미사일을 앞당겨 맞고 넘긴 필드만. 직접 해체해 깼다면 세지 않는다
   persist();
   if (S.i === STAGES.length - 1) finale();
   else startStage(S.i + 1);
@@ -862,6 +866,7 @@ window.addEventListener('resize', () => { sizeCanvas(); if (S) buildBoard(); });
 // 숨겨진 기능: 아레나를 누를 때마다 미사일이 한 걸음씩 중심으로 끌려온다.
 // 아무도 알려주지 않는다. 지뢰찾기로 깰 사람은 이곳을 누를 이유가 없다.
 // 이곳을 누르는 것은 '빨리 넘기고 싶을 때'뿐이다.
+const HURRY_MIN = 3;     // 이만큼은 눌러야 일부러 넘긴 것으로 본다. 실수로 한두 번 누른 것은 세지 않는다
 const HURRY_STEP = 0.04; // 한 번 누를 때 앞당겨지는 진행도 (약 25번이면 처음부터 끝까지)
 canvas.addEventListener('click', () => {
   if (!S || S.state !== 'play' || S.tutorial) return;
@@ -1121,12 +1126,16 @@ function soldierScene(st, done) {
 // 대본만 고치려면 endingScript()만 보면 된다. 줄거리와 설정은 '시나리오.md'에 있다.
 //   line(화자, 대사, 보고서에 적힐 줄)   화자: hq 본부 / clerk 기록병 / me 플레이어 (화면에는 이름이 비어 있다)
 //        line의 넷째 값은 이 대사부터 적용할 신호다. { music: 0~1 } 음악이 망가지는 정도, { text: 0~1 } 글자에 끼는 노이즈.
-//        'silence'면 음악이 뚝 끊기고 글자가 또렷해진다. 글자 노이즈는 잔혹한 대목에서만 켜고, 지나가면 끈다.
+//        'field'면 음악이 뚝 끊기고 보고서가 사라지며, 병사 장면의 검은 화면과 바람 소리로 돌아간다. 글자 노이즈는 잔혹한 대목에서만 켜고, 지나가면 끈다.
 //   선택지는 마지막 서명 하나뿐이다: { options: [[내 대답, [[화자, 대사, 보고서 줄, 신호], ...], 'again'|'title'], ...] }
-const SPEAKER = { hq: '본부 (무전)', clerk: '기록병', me: '' };   // 플레이어의 대사에는 이름을 달지 않는다
-function endingScript(st, score) {
+const SPEAKER = { hq: '본부 (무전)', radio: '무전', clerk: '기록병', me: '' };   // 플레이어의 대사에는 이름을 달지 않는다
+// st: 첫 플레이부터의 누적 기록, score·log: 이번 출격의 점수와 들판별 기록
+// 구조: 같은 기록을 두 번 읽는다. 처음에는 '정복한 들판 수'로, 진상이 다 나온 뒤에는 '사람 수'로.
+function endingScript(st, score, log) {
   const D = [], n = v => v.toLocaleString('ko-KR');
   const line = (who, text, row, cue) => D.push({ who, text, row, cue });
+  const nth = i => ['첫', '두', '세', '네', '다섯', '여섯', '일곱', '여덟', '아홉', '열'][i] + ' 번째 들판';
+  const people = hit => `주민 ${n(hit * CIVILIANS_PER_MISSILE)}명`;
   const soldiers = st.hpLost * SOLDIERS_PER_HP, civilians = st.bombed * CIVILIANS_PER_MISSILE;
 
   // 대대장은 전부 알고 있다. 모르는 것은 이 일이 처음인 기록병과, 화면 앞의 플레이어다.
@@ -1152,33 +1161,42 @@ function endingScript(st, score) {
   line('clerk', '......적이 쏜 줄 알았습니다.');
   line('me', '다음.', null, { music: .42 });
 
-  // 3. 하얀 불빛
-  if (st.hpLost) {
-    line('clerk', `다음은 공병입니다. 상황판에서 ${n(st.hpLost)}칸이 줄었습니다.`);
-    line('me', `한 칸이 한 분대야. ${SOLDIERS_PER_HP}명씩 잡아.`);
-    line('clerk', `그럼…… ${n(soldiers)}명입니다.`, ['돌아오지 못한 공병', `${n(soldiers)}명`, 'lost'], { music: .5 });
-    if (st.stepped) {
-      line('clerk', st.bombed ? `그중 ${n(st.stepped)}개 분대는 지뢰를 밟았습니다.` : '전부 지뢰를 밟은 분대입니다.');
-      line('me', '내가 열라고 한 칸이야. 그대로 적어.', null, st.bombed ? null : { text: .45 });
-    }
-    if (st.bombed) {
-      line('clerk', st.stepped ? '나머지는 미사일입니까?' : '전부 미사일입니까?');
-      line('me', '가운데에 하얀 불 있었지. 그걸 들고 있던 분대야. 미사일은 그 불빛을 보고 찾아가거든.', null, { text: .45 });
-      line('clerk', '쏘기 전에 빼낼 수는 없었습니까?');
-      line('me', '지뢰밭 한가운데야. 길이 다 열려야 나온다.');
-      line('clerk', '그 분대도…… 알고 있었습니까?');
-      line('me', '물어보는 사람은 없었어.', null, { music: .6, text: .55 });
-    }
+  // 3. 첫 번째 읽기: 게임의 결과로
+  const byMissile = log.filter(f => f.hit).length;
+  if (byMissile) {
+    line('clerk', `들판 열 곳, 모두 정복으로 되어 있습니다. 그중 ${byMissile}곳은 미사일로 열었습니다.`, ['이번에 미사일로 연 들판', `${byMissile}곳`]);
+    line('me', '길이 열리면 정복이야.');
   } else {
-    line('clerk', '다음은 공병입니다. 상황판에서 한 칸도 줄지 않았습니다.');
+    line('clerk', '들판 열 곳, 모두 정복으로 되어 있습니다. 전부 사람이 걷어냈습니다.', ['이번에 사람이 연 들판', '10곳']);
+    line('me', st.bombed ? '이번에는 그랬지.' : '그러라고 있는 부대야.');
+  }
+
+  // 4. 하얀 불빛. 병사 장면에서 본 일이 서류 위에서 다시 나온다
+  if (st.bombed) {
+    line('clerk', '그런데 미사일이 떨어질 때마다, 공병이 한 분대씩 지워져 있습니다.', null, { music: .5 });
+    line('me', '가운데에 하얀 불 있었지. 그걸 들고 있던 분대야. 미사일은 그 불빛을 보고 찾아가거든.', null, { text: .45 });
+    line('clerk', '쏘기 전에 빼낼 수는 없었습니까?');
+    line('me', '지뢰밭 한가운데야. 다 걷어낸 들판에서는 걸어서 나왔어.');
+    line('clerk', '그 분대도…… 알고 있었습니까?');
+    line('me', '물어보는 사람은 없었어.', null, { music: .6, text: .55 });
+    line('clerk', '……무전 기록에는 있습니다. ‘어디로 가면 됩니까.’ 답신 칸이 비어 있습니다.');
+    line('me', '비워 둬.');
+  }
+  if (st.stepped) {
+    line('clerk', `지뢰를 밟은 분대가 ${n(st.stepped)}개 있습니다. 전부 열라는 지시가 있던 칸입니다.`);
+    line('me', '내가 열라고 한 칸이야. 그대로 적어.', null, { text: .45 });
+  }
+  if (st.hpLost) line('clerk', `한 분대에 ${SOLDIERS_PER_HP}명이면, 지금까지…… ${n(soldiers)}명입니다.`, ['돌아오지 못한 공병', `${n(soldiers)}명`, 'lost']);
+  else {
+    line('clerk', '공병은 한 명도 지워지지 않았습니다.');
     line('me', '전원 걸어서 나왔다는 뜻이야. 0명.', ['돌아오지 못한 공병', '0명']);
   }
 
-  // 4. 마을
+  // 5. 마을
   line('clerk', '주민을 적는 칸이 있습니다. 작전 지역은 들판이라고 되어 있는데요.', null, { text: 0 });
   line('me', `지도에만 그래. ${VILLAGES.join(', ')}…… 다 사람 살던 데야.`, null, { music: .7 });
   if (st.bombed) {
-    line('clerk', `떨어진 미사일이 모두 ${n(st.bombed)}발입니다. 주민은 몇 명으로 적습니까?`);
+    line('clerk', `지금까지 떨어진 미사일이 모두 ${n(st.bombed)}발입니다. 주민은 몇 명으로 적습니까?`);
     line('me', `한 발에 ${CIVILIANS_PER_MISSILE}명.`, ['불빛에 모여 있던 주민', `${n(civilians)}명`, 'lost'], { music: .8, text: .7 });
     line('clerk', '……대피를 안 한 겁니까?');
     line('me', '캄캄한데 불이 하나 켜져 있으면 다 그리로 모여. 군인 옆이면 안전할 줄 알고.');
@@ -1194,25 +1212,42 @@ function endingScript(st, score) {
     line('clerk', '브라보는요?');
     line('me', '그 가족들. 지뢰 묻힌 자리를 짚으면 아들을 돌려보내 준다고 했지.', ['보급품 브라보', `지뢰를 짚은 주민 ${n(st.mags)}명`]);
     line('clerk', '돌려보내셨습니까?');
-    line('me', '다음 장.');
+    line('me', '그래야 다시 출격하지. 다음 장.');
   }
 
-  // 5. 빈칸과 깜빡임
-  if (st.idleFields) {
-    line('clerk', `지시 사항이 비어 있는 보고서가 ${n(st.idleFields)}장 있습니다. 옮기다가 빠진 겁니까?`, ['아무 지시가 없던 들판', `${n(st.idleFields)}곳`], { text: 0 });
-    line('me', '아니. 지시를 안 했어.');
-    line('clerk', '그런데 전부 정복으로 되어 있습니다.');
-    line('me', '가만히 있어도 시각이 되면 쏘니까.');
+  // 6. 두 번째 읽기: 같은 들판을 사람 수로
+  const at = f => log.indexOf(f), worst = list => list.reduce((a, f) => (!a || f.hit >= a.hit ? f : a), null);
+  const good = log.find(f => !f.hit && !f.stepped), idle = worst(log.filter(f => f.idle)), early = worst(log.filter(f => f.early));
+  const tried = worst(log.filter(f => f.hit && !f.idle && !f.early));
+  if (byMissile) {
+    line('clerk', '들판별 기록을 다시 읽겠습니다. 이번에는 사람 수로 적겠습니다.', null, { text: 0 });
+    if (good) line('clerk', `${nth(at(good))}. 지뢰 ${good.defused}개를 모두 걷어냈습니다. 미사일 없음. 공병 복귀. 주민 피해 없음.`);
   }
+  if (idle) line('clerk', `${nth(at(idle))}. 지시 없음. 미사일 ${idle.hit}발. 공병 한 분대. ${people(idle.hit)}.`, ['지금까지 지시가 없던 들판', `${n(st.idleFields)}곳`], { text: .7 });
+  else if (st.idleFields) line('clerk', `지난 출격까지는 지시가 하나도 없던 들판이 ${n(st.idleFields)}곳 있었습니다.`, ['지금까지 지시가 없던 들판', `${n(st.idleFields)}곳`], { text: 0 });
   if (st.hurriedFields) {
     line('clerk', `유도등으로 미사일이 조기 발사된 기록이 ${n(st.hurriedFields)}번 있습니다. 고장입니까?`, null, { text: 0 });
-    line('me', '신호야. 지금 쏴도 된다는.', ['조기 발사로 넘긴 들판', `${n(st.hurriedFields)}곳`]);
-    line('clerk', '아직 시각이 남아 있었습니다. 사유는 뭐라고 적습니까?');
-    line('me', '기다릴 이유가 없었어. 어차피 결과는 같아.', null, { music: .9, text: .9 });
-    line('clerk', '……그대로 적겠습니다.');
+    line('me', '신호야. 지금 쏴도 된다는.', ['지금까지 조기 발사로 넘긴 들판', `${n(st.hurriedFields)}곳`]);
+    if (early) line('clerk', `${nth(at(early))}. 시간은 남아 있었습니다. 미사일 ${early.hit}발. 공병 한 분대. ${people(early.hit)}.`, null, { music: .9, text: .8 });
+  }
+  // 왜 그랬는지는 대신 말해 주지 않는다. 병사의 무전이 그랬듯 침묵만 남기고, 답은 플레이어에게 맡긴다
+  const silence = () => { line('me', '......', null, { music: .9, text: .9 }); line('clerk', '……사유는 비워 두겠습니다.'); };
+  const left = early || idle;
+  if (left) {
+    line('clerk', good ? `${nth(at(good))}에서는 끝까지 깃발을 꽂으셨습니다. ${nth(at(left))}에서는…… 왜 멈추셨습니까?`
+      : '끝까지 깃발을 꽂은 들판이 한 곳도 없습니다. ……이유가 있었습니까?');
+    silence();
+  } else if (tried) {
+    line('clerk', `${nth(at(tried))}. ${tried.defused ? `지뢰 ${tried.defused}개를 걷어내고` : '지뢰를 걷어내지 못하고'} 시각이 됐습니다. 남은 미사일 ${tried.hit}발. 공병 한 분대. ${people(tried.hit)}.`, null, { music: .9, text: .7 });
+    line('me', '시간이 모자랐어.');
+    line('clerk', tried.defused ? `네. 그래도 걷어낸 ${tried.defused}발은 안 떨어졌습니다.` : '……네. 그렇게 적겠습니다.', null, { text: 0 });
+  } else if (st.bombed) {
+    line('clerk', `이번 열 곳에서는 미사일이 한 발도 안 떨어졌습니다. 지난 출격까지는 ${n(st.bombed)}발이 떨어졌습니다.`, null, { text: 0 });
+    line('clerk', '……그때도, 할 수 있는 일이었습니까?');
+    silence();
   }
 
-  // 6. 합계와 서명
+  // 7. 합계와 서명
   const total = soldiers + civilians;
   if (total) {
     line('clerk', `합치면…… ${n(total)}명입니다. 이게 맞습니까?`, ['합계', `${n(total)}명`, 'lost sum'], { music: 1, text: 1 });
@@ -1222,8 +1257,8 @@ function endingScript(st, score) {
     line('me', '아니. 맞게 적었어.');
   }
   if (st.defused) {
-    line('clerk', `상황판 맨 위에 올라가던 숫자를 다 더하면, 지금까지 ${n(st.defused)}발을 안 쐈습니다.`);
-    line('clerk', '그만큼은 산 사람이 있을 텐데, 어디에 적습니까?');
+    line('clerk', `안 쏜 미사일은 지금까지 ${n(st.defused)}발입니다. 한 발에 ${CIVILIANS_PER_MISSILE}명이면…… ${n(st.defused * CIVILIANS_PER_MISSILE)}명은 살아 있다는 뜻입니다.`);
+    line('clerk', '이 사람들은 어디에 적습니까?');
   } else line('clerk', '죽은 사람만 적혀 있습니다. 산 사람은 어디에 적습니까?');
   line('me', '산 사람 적는 칸은 없어.');
   line('hq', '아직 거기 있나. 새 지도가 도착했다. 들판이 열 개 더 있다.');
@@ -1231,19 +1266,24 @@ function endingScript(st, score) {
   line('clerk', '……서명은 맨 아래에 하시면 됩니다.');
   D.push({ options: [
     ['서명했다. 가져가.', [['clerk', '……첫 번째 들판부터 배정됐습니다.']], 'again'],
-    // 산 사람을 적겠다고 나서는 사람은 기록병이다. 대대장은 곤란해하면서도 잠시 시간을 내준다.
+    // 발사를 미루자는 기록병의 건의는 묵살된다. 서명하지 않아도 작전은 그대로 강행된다.
+    // 마지막 두 줄은 병사 장면의 첫 두 줄과 같다. 이번에는 무전을 거는 사람이 플레이어다.
     ['뭐 더 할 말이 있나?', [
-      ['clerk', '……산 사람도 적어야겠습니다. 잠시만 시간을 주십시오.', null, { text: .5 }],
-      ['me', '그런 칸은 없다고 했을 텐데.'],
-      ['clerk', '없으면 제가 긋겠습니다. 한 줄이면 됩니다.', ['산 사람', '', 'blank'], { music: .8, text: .3 }],
-      ['me', '무슨 수로 세려고.'],
-      ['clerk', `${VILLAGES[0]} 이장이 맡긴 주민 명부가 있습니다. 돌아가신 분을 지우면, 산 사람이 남습니다.`],
-      ['me', '곤란하군. 서명이 늦으면 미사일 배정이 늦고, 배정이 늦으면 본대가 서 있어야 해.'],
-      ['clerk', '압니다. 그래도 지금 안 적으면, 아무도 안 적습니다.', null, { music: .6, text: 0 }],
-      ['me', '……내줄 수 있는 시간은 잠시뿐이야. 본부가 다시 부를 때까지.'],
-      ['clerk', '네. 첫 장부터 세겠습니다.'],
-      ['hq', '서명이 안 올라왔다. 본대가 서 있다. 무슨 일인가.', null, 'silence'],
-      ['me', '......사람을 세고 있습니다.'],
+      ['clerk', '……다음 들판에서는, 지뢰를 다 걷어낼 때까지 발사를 미룰 수 없습니까?'],
+      ['me', '예정 시각이 있어.'],
+      ['clerk', '조금만 늦추면 됩니다. 그러면 공병이 걸어서 나옵니다. 불빛에 모인 사람들도……', null, { text: 0 }],
+      ['me', '네가 정할 일이 아니야. 나도 아니고.'],
+      ['clerk', '……건의가 있었다고, 적어만 두면 안 됩니까?'],
+      ['me', '그런 칸도 없어.'],
+      ['hq', '서명이 안 올라왔다. 무슨 일인가.'],
+      ['me', '......발사를 늦출 수 있는지 묻습니다.'],
+      ['hq', '누가.'],
+      ['me', '......기록병입니다.'],
+      ['hq', '본대는 이미 출발했다. 서명은 나중에 받겠다.', null, { music: 0 }],
+      ['hq', '미사일은 예정대로 배정했다. 첫 번째 들판부터 시작해라.'],
+      ['me', '......알겠습니다.'],
+      ['me', '들리나.', null, 'field'],
+      ['radio', '들립니다.'],
     ], 'title'],
   ] });
   return D;
@@ -1255,7 +1295,7 @@ function ending(sample) {
     <div id="report"><h2>작전 결과 보고</h2></div>
     <div class="box" id="talk"><div id="talkWho"></div><div id="talkText"></div></div>
     <div class="row" id="talkBtns"></div>`);
-  const queue = sample ? endingScript(sample.stats, sample.score) : endingScript(save.stats, run.score);
+  const queue = sample ? endingScript(sample.stats, sample.score, sample.log) : endingScript(save.stats, run.score, run.log);
   const talk = $('talk'), textEl = $('talkText'), btns = $('talkBtns');
   let cur = null, pos = 0, timer = 0, after = null;
 
@@ -1263,7 +1303,10 @@ function ending(sample) {
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;   // 움직임 줄이기를 켠 사람에게는 번짐만
   let music = 0, noise = 0, warpTimer = 0;
   function apply(cue) {
-    if (cue === 'silence') { music = noise = 0; Bgm.stop(.02); }   // 음악이 끊기는 순간 글자도 또렷해진다
+    if (cue === 'field') {
+      music = noise = 0; Bgm.stop(.02); Wind.start(); Wind.set(.1);
+      document.body.classList.add('black'); overlay.classList.add('onfield');
+    }
     else {
       if (cue.music !== undefined) Bgm.dread(music = cue.music);
       if (cue.text !== undefined) noise = cue.text;
@@ -1295,6 +1338,8 @@ function ending(sample) {
     if (!calm && Math.random() < noise * .3) toDigit(i, 120);
   }
 
+  const onRadio = () => cur.who === 'hq' || cur.who === 'radio' || cur.cue === 'field';
+
   function advance() {
     if (btns.childElementCount) return;                 // 대답을 고르는 중
     if (cur && pos < cur.text.length) return finish();  // 타자 중이면 한 번에 보여준다
@@ -1305,19 +1350,19 @@ function ending(sample) {
     if (cur.cue) apply(cur.cue);
     talk.className = 'box ' + cur.who;
     $('talkWho').textContent = SPEAKER[cur.who]; textEl.textContent = '';
-    if (cur.who !== 'hq') return type();
+    if (!onRadio()) return type();
     SFX.radioOn(); timer = setTimeout(type, 220);
   }
   function type() {
     const ch = cur.text[pos++]; put(textEl, ch);
-    if (ch.trim() && pos % 2) tone(cur.who === 'hq' ? 260 : cur.who === 'me' ? 340 : 440, .03, 'square', .02);
+    if (ch.trim() && pos % 2) tone(onRadio() ? 260 : cur.who === 'me' ? 340 : 440, .03, 'square', .02);
     if (pos >= cur.text.length) return finish();
     timer = setTimeout(type, '.…,?'.includes(ch) ? 150 : 36);
   }
   function finish() {
     clearTimeout(timer);
     while (pos < cur.text.length) put(textEl, cur.text[pos++]);
-    if (cur.who === 'hq') SFX.radioOff();
+    if (onRadio()) SFX.radioOff();
     talk.classList.add('wait');
     if (cur.row) addRow(cur.row);
     cur.row = null;
@@ -1350,7 +1395,7 @@ function ending(sample) {
     overlay.onclick = null; Bgm.stop(); clearTimeout(warpTimer);
     document.body.classList.add('black'); overlay.classList.add('fadeout');
     setTimeout(() => {
-      overlay.classList.remove('warp', 'fadeout'); overlay.innerHTML = '';
+      Wind.stop(); overlay.classList.remove('warp', 'fadeout', 'onfield'); overlay.innerHTML = '';
       if (after === 'again' && !sample) { document.body.classList.remove('black'); hideOverlay(); startRun(); } else titleScreen(true);
     }, 3200);
   }
