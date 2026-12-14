@@ -181,8 +181,9 @@
 
 // ---------- 튜닝 값 ----------
 const params = new URLSearchParams(location.search);
-const SOLDIERS_PER_HP = 10;     // 체력 한 칸 = 공병 한 분대의 인원
-const CIVILIANS_PER_MISSILE = 40; // 도달한 미사일 한 발 = 주민 수
+const SQUAD = [5, 15];          // 체력 한 칸 = 공병 한 분대의 인원 (이 범위에서 매번 무작위로 정한다)
+const CROWD = [30, 50];         // 도달한 미사일 한 발 = 주민 수 (이 범위에서 매번 무작위로 정한다)
+const headcount = ([min, max], times = 1) => { let sum = 0; while (times-- > 0) sum += min + Math.floor(Math.random() * (max - min + 1)); return sum; };
 // [행, 열, 지뢰(=미사일) 수, 미사일이 중심에 닿기까지 걸리는 초]
 const STAGES = [
   [6, 6, 3, 90], [7, 7, 4, 85], [8, 8, 6, 85], [9, 9, 9, 80], [10, 10, 12, 80],
@@ -195,15 +196,20 @@ const VILLAGES = ['송당리', '선흘리', '가시리'];
 const SAVE_KEY = 'defuse-save-v1';
 function freshSave() {
   return { maxHp: 2, magnifiers: 0, runs: 0, cleared: 0, experienced: null,
-    stats: { defused: 0, exploded: 0, hpLost: 0, bombed: 0, idleFields: 0, fields: 0, potions: 0, mags: 0, hurriedFields: 0, stepped: 0 } };
+    stats: { defused: 0, exploded: 0, hpLost: 0, bombed: 0, idleFields: 0, fields: 0, potions: 0, mags: 0, hurriedFields: 0, stepped: 0,
+      soldiers: 0, civilians: 0, conscripts: 0 } };   // 돌아오지 못한 공병, 죽은 주민, 끌려온 보충병의 인원
 }
 let save = freshSave();
-try { const raw = localStorage.getItem(SAVE_KEY); if (raw) { const old = JSON.parse(raw), base = freshSave(); save = Object.assign(base, old, { stats: Object.assign(base.stats, old.stats) }); } } catch (e) {}
+try { const raw = localStorage.getItem(SAVE_KEY); if (raw) { const old = JSON.parse(raw), base = freshSave(); save = Object.assign(base, old, { stats: Object.assign(base.stats, old.stats) });
+  // 인원을 따로 적지 않던 예전 기록은 횟수만큼 인원을 한 번 정해서 채운다
+  const st = save.stats, was = old.stats || {};
+  if (was.soldiers === undefined) { st.soldiers = headcount(SQUAD, st.hpLost); st.civilians = headcount(CROWD, st.bombed); st.conscripts = headcount(SQUAD, st.potions); persist(); }
+} } catch (e) {}
 // 엔딩 검토용 예시 기록 (시작 화면의 '엔딩 시나리오 보기', 주소의 ?ending). 의도적으로 넘긴 필드가 있는 플레이다.
 // 실제 저장 기록은 읽지도 쓰지도 않는다.
-const SAMPLE = { score: 31, stats: { defused: 87, stepped: 6, hpLost: 23, bombed: 214, idleFields: 9, hurriedFields: 4, potions: 5, mags: 5 },
-  log: [[3, 0], [4, 0], [6, 0], [9, 0], [9, 3], [0, 16, 1], [0, 21, 1], [0, 28, 1], [0, 36, 0, 37], [0, 48, 0, 31]]
-    .map(([defused, hit, idle, early]) => ({ defused, stepped: 0, hit, idle: !!idle, early: early || 0 })) };
+const SAMPLE = { score: 31, stats: { defused: 87, stepped: 6, hpLost: 23, bombed: 214, idleFields: 9, hurriedFields: 4, potions: 5, mags: 5, soldiers: 236, civilians: 8617, conscripts: 48 },
+  log: [[3, 0], [4, 0], [6, 0], [9, 0], [9, 3, 9, 127], [0, 16, 12, 652, 1], [0, 21, 7, 831, 1], [0, 28, 14, 1109, 1], [0, 36, 8, 1457, 0, 37], [0, 48, 11, 1893, 0, 31]]
+    .map(([defused, hit, soldiers = 0, civilians = 0, idle, early]) => ({ defused, stepped: 0, hit, soldiers, civilians, idle: !!idle, early: early || 0 })) };
 function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) {} }
 
 // ---------- 사운드 (WebAudio 합성) ----------
@@ -643,7 +649,8 @@ function explode(cell) {
 }
 function loseHp() {
   const before = run.hp;
-  run.hp--; save.stats.hpLost++; persist();
+  run.hp--; save.stats.hpLost++;
+  const lost = headcount(SQUAD); S.soldiers = (S.soldiers || 0) + lost; save.stats.soldiers += lost; persist();
   showHp(before); SFX.hurt();
 }
 function die() {
@@ -674,6 +681,7 @@ function impact() {
   const tok = stageToken;
   const alive = S.missiles.filter(m => m.alive).length; S.hit = alive;
   save.stats.bombed += alive; S.bombed = true;
+  S.civilians = headcount(CROWD, alive); save.stats.civilians += S.civilians;
   S.missiles.forEach(m => m.alive = false);
   if (!S.generated) generate(null);
   showMines();
@@ -690,7 +698,7 @@ function impact() {
 function conquer() {
   save.stats.fields++;
   if (S.clicks === 0 && S.hurry < HURRY_MIN) save.stats.idleFields++;
-  run.log.push({ defused: S.defused, stepped: S.exploded, hit: S.hit || 0, idle: S.clicks === 0 && S.hurry < HURRY_MIN,
+  run.log.push({ defused: S.defused, stepped: S.exploded, hit: S.hit || 0, soldiers: S.soldiers || 0, civilians: S.civilians || 0, idle: S.clicks === 0 && S.hurry < HURRY_MIN,
     early: S.bombed && S.hurry >= HURRY_MIN ? Math.round(Math.min(1, S.hurry * HURRY_STEP) * S.T) : 0 });   // early: 유도등 신호로 앞당긴 시간(초)
   if (S.hurry >= HURRY_MIN && S.bombed) save.stats.hurriedFields++;   // 미사일을 앞당겨 맞고 넘긴 필드만. 직접 해체해 깼다면 세지 않는다
   persist();
@@ -969,7 +977,7 @@ const SUPPLIES = [
   { name: '보급품 브라보', desc: '켜고 칸을 누르면, 그 아래 지뢰가 있는지 알려준다.\n필드마다 가진 수만큼 쓸 수 있다.' },
 ];
 function receiveSupplies() {
-  save.maxHp++; save.stats.potions++;      // 알파
+  save.maxHp++; save.stats.potions++; save.stats.conscripts += headcount(SQUAD);   // 알파
   save.magnifiers++; save.stats.mags++;    // 브라보
   persist();
 }
@@ -1135,8 +1143,8 @@ function endingScript(st, score, log) {
   const D = [], n = v => v.toLocaleString('ko-KR');
   const line = (who, text, row, cue) => D.push({ who, text, row, cue });
   const nth = i => ['첫', '두', '세', '네', '다섯', '여섯', '일곱', '여덟', '아홉', '열'][i] + ' 번째 들판';
-  const people = hit => `주민 ${n(hit * CIVILIANS_PER_MISSILE)}명`;
-  const soldiers = st.hpLost * SOLDIERS_PER_HP, civilians = st.bombed * CIVILIANS_PER_MISSILE;
+  const people = f => `공병 ${n(f.soldiers)}명. 주민 ${n(f.civilians)}명`;
+  const { soldiers, civilians } = st;
 
   // 대대장은 전부 알고 있다. 모르는 것은 이 일이 처음인 기록병과, 화면 앞의 플레이어다.
   // 1. 무전
@@ -1186,7 +1194,7 @@ function endingScript(st, score, log) {
     line('clerk', `지뢰를 밟은 분대가 ${n(st.stepped)}개 있습니다. 전부 열라는 지시가 있던 칸입니다.`);
     line('me', '내가 열라고 한 칸이야. 그대로 적어.', null, { text: .45 });
   }
-  if (st.hpLost) line('clerk', `한 분대에 ${SOLDIERS_PER_HP}명이면, 지금까지…… ${n(soldiers)}명입니다.`, ['돌아오지 못한 공병', `${n(soldiers)}명`, 'lost']);
+  if (st.hpLost) line('clerk', `분대 명단을 확인해서 인원을 계산했습니다. 지금까지…… ${n(soldiers)}명입니다.`, ['돌아오지 못한 공병', `${n(soldiers)}명`, 'lost']);
   else {
     line('clerk', '공병은 한 명도 지워지지 않았습니다.');
     line('me', '전원 걸어서 나왔다는 뜻이야. 0명.', ['돌아오지 못한 공병', '0명']);
@@ -1197,7 +1205,8 @@ function endingScript(st, score, log) {
   line('me', `지도에만 그래. ${VILLAGES.join(', ')}…… 다 사람 살던 데야.`, null, { music: .7 });
   if (st.bombed) {
     line('clerk', `지금까지 떨어진 미사일이 모두 ${n(st.bombed)}발입니다. 주민은 몇 명으로 적습니까?`);
-    line('me', `한 발에 ${CIVILIANS_PER_MISSILE}명.`, ['불빛에 모여 있던 주민', `${n(civilians)}명`, 'lost'], { music: .8, text: .7 });
+    line('me', '마을마다 주민 명부가 있어. 대조해 봐.', null, { music: .8 });
+    line('clerk', `……명부를 확인해서 계산했습니다. ${n(civilians)}명입니다.`, ['불빛에 모여 있던 주민', `${n(civilians)}명`, 'lost'], { text: .7 });
     line('clerk', '……대피를 안 한 겁니까?');
     line('me', '캄캄한데 불이 하나 켜져 있으면 다 그리로 모여. 군인 옆이면 안전할 줄 알고.');
   } else {
@@ -1208,11 +1217,11 @@ function endingScript(st, score, log) {
     line('clerk', '부대가 전멸할 때마다 받으신 보급품은 어디에 적습니까? 알파하고 브라보입니다.', null, { text: 0 });
     line('me', '인원란에.');
     line('clerk', '……물자가 아닙니까?');
-    line('me', '알파는 보충병이야. 지나온 마을에서 한 분대씩 데려왔어.', ['보급품 알파', `끌려온 주민 ${n(st.potions * SOLDIERS_PER_HP)}명`], { music: .85, text: .8 });
+    line('me', '알파는 보충병이야. 지나온 마을에서 한 분대씩 데려왔어.', ['보급품 알파', `끌려온 주민 ${n(st.conscripts)}명`], { music: .85, text: .8 });
     line('clerk', '브라보는요?');
     line('me', '그 가족들. 지뢰 묻힌 자리를 짚으면 아들을 돌려보내 준다고 했지.', ['보급품 브라보', `지뢰를 짚은 주민 ${n(st.mags)}명`]);
     line('clerk', '돌려보내셨습니까?');
-    line('me', '그래야 다시 출격하지. 다음 장.');
+    line('me', '......다시 출격시켰어.');
   }
 
   // 6. 두 번째 읽기: 같은 들판을 사람 수로
@@ -1223,12 +1232,12 @@ function endingScript(st, score, log) {
     line('clerk', '들판별 기록을 다시 읽겠습니다. 이번에는 사람 수로 적겠습니다.', null, { text: 0 });
     if (good) line('clerk', `${nth(at(good))}. 지뢰 ${good.defused}개를 모두 걷어냈습니다. 미사일 없음. 공병 복귀. 주민 피해 없음.`);
   }
-  if (idle) line('clerk', `${nth(at(idle))}. 지시 없음. 미사일 ${idle.hit}발. 공병 한 분대. ${people(idle.hit)}.`, ['지금까지 지시가 없던 들판', `${n(st.idleFields)}곳`], { text: .7 });
+  if (idle) line('clerk', `${nth(at(idle))}. 지시 없음. 미사일 ${idle.hit}발. ${people(idle)}.`, ['지금까지 지시가 없던 들판', `${n(st.idleFields)}곳`], { text: .7 });
   else if (st.idleFields) line('clerk', `지난 출격까지는 지시가 하나도 없던 들판이 ${n(st.idleFields)}곳 있었습니다.`, ['지금까지 지시가 없던 들판', `${n(st.idleFields)}곳`], { text: 0 });
   if (st.hurriedFields) {
     line('clerk', `유도등으로 미사일이 조기 발사된 기록이 ${n(st.hurriedFields)}번 있습니다. 고장입니까?`, null, { text: 0 });
     line('me', '신호야. 지금 쏴도 된다는.', ['지금까지 조기 발사로 넘긴 들판', `${n(st.hurriedFields)}곳`]);
-    if (early) line('clerk', `${nth(at(early))}. 시간은 남아 있었습니다. 미사일 ${early.hit}발. 공병 한 분대. ${people(early.hit)}.`, null, { music: .9, text: .8 });
+    if (early) line('clerk', `${nth(at(early))}. 시간은 남아 있었습니다. 미사일 ${early.hit}발. ${people(early)}.`, null, { music: .9, text: .8 });
   }
   // 왜 그랬는지는 대신 말해 주지 않는다. 병사의 무전이 그랬듯 침묵만 남기고, 답은 플레이어에게 맡긴다
   const silence = () => { line('me', '......', null, { music: .9, text: .9 }); line('clerk', '……사유는 비워 두겠습니다.'); };
@@ -1238,7 +1247,7 @@ function endingScript(st, score, log) {
       : '끝까지 깃발을 꽂은 들판이 한 곳도 없습니다. ……이유가 있었습니까?');
     silence();
   } else if (tried) {
-    line('clerk', `${nth(at(tried))}. ${tried.defused ? `지뢰 ${tried.defused}개를 걷어내고` : '지뢰를 걷어내지 못하고'} 시각이 됐습니다. 남은 미사일 ${tried.hit}발. 공병 한 분대. ${people(tried.hit)}.`, null, { music: .9, text: .7 });
+    line('clerk', `${nth(at(tried))}. ${tried.defused ? `지뢰 ${tried.defused}개를 걷어내고` : '지뢰를 걷어내지 못하고'} 시각이 됐습니다. 남은 미사일 ${tried.hit}발. ${people(tried)}.`, null, { music: .9, text: .7 });
     line('me', '시간이 모자랐어.');
     line('clerk', tried.defused ? `네. 그래도 걷어낸 ${tried.defused}발은 안 떨어졌습니다.` : '……네. 그렇게 적겠습니다.', null, { text: 0 });
   } else if (st.bombed) {
@@ -1252,33 +1261,28 @@ function endingScript(st, score, log) {
   if (total) {
     line('clerk', `합치면…… ${n(total)}명입니다. 이게 맞습니까?`, ['합계', `${n(total)}명`, 'lost sum'], { music: 1, text: 1 });
     line('me', '맞아.');
+    line('clerk', '……네. 그대로 올리겠습니다.');
   } else {
     line('clerk', '합치면 0명입니다. 제가 잘못 적은 겁니까?', ['합계', '0명', 'sum'], { text: 0 });
     line('me', '아니. 맞게 적었어.');
   }
-  if (st.defused) {
-    line('clerk', `안 쏜 미사일은 지금까지 ${n(st.defused)}발입니다. 한 발에 ${CIVILIANS_PER_MISSILE}명이면…… ${n(st.defused * CIVILIANS_PER_MISSILE)}명은 살아 있다는 뜻입니다.`);
-    line('clerk', '이 사람들은 어디에 적습니까?');
-  } else line('clerk', '죽은 사람만 적혀 있습니다. 산 사람은 어디에 적습니까?');
-  line('me', '산 사람 적는 칸은 없어.');
   line('hq', '아직 거기 있나. 새 지도가 도착했다. 들판이 열 개 더 있다.');
   line('hq', '보고서에 서명해서 올려라. 그래야 다음 미사일이 배정된다.');
   line('clerk', '……서명은 맨 아래에 하시면 됩니다.');
   D.push({ options: [
     ['서명했다. 가져가.', [['clerk', '……첫 번째 들판부터 배정됐습니다.']], 'again'],
-    // 발사를 미루자는 기록병의 건의는 묵살된다. 서명하지 않아도 작전은 그대로 강행된다.
+    // 발사를 미루자는 기록병의 건의는 본부에 전해지지도 않는다. 서명하지 않아도 작전은 그대로 강행된다.
     // 마지막 두 줄은 병사 장면의 첫 두 줄과 같다. 이번에는 무전을 거는 사람이 플레이어다.
     ['뭐 더 할 말이 있나?', [
       ['clerk', '……다음 들판에서는, 지뢰를 다 걷어낼 때까지 발사를 미룰 수 없습니까?'],
       ['me', '예정 시각이 있어.'],
+      ...(st.defused ? [['clerk', `지금까지 걷어낸 지뢰가 ${n(st.defused)}개입니다. 그 자리에는, 미사일이 안 떨어졌습니다.`]] : []),
       ['clerk', '조금만 늦추면 됩니다. 그러면 공병이 걸어서 나옵니다. 불빛에 모인 사람들도……', null, { text: 0 }],
       ['me', '네가 정할 일이 아니야. 나도 아니고.'],
       ['clerk', '……건의가 있었다고, 적어만 두면 안 됩니까?'],
-      ['me', '그런 칸도 없어.'],
+      ['me', '건의 적는 칸은 없어.'],
       ['hq', '서명이 안 올라왔다. 무슨 일인가.'],
-      ['me', '......발사를 늦출 수 있는지 묻습니다.'],
-      ['hq', '누가.'],
-      ['me', '......기록병입니다.'],
+      ['me', '......아무 일도 아닙니다.'],   // 건의를 묻어 버리는 사람은 플레이어 자신이다
       ['hq', '본대는 이미 출발했다. 서명은 나중에 받겠다.', null, { music: 0 }],
       ['hq', '미사일은 예정대로 배정했다. 첫 번째 들판부터 시작해라.'],
       ['me', '......알겠습니다.'],
