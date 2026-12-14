@@ -205,7 +205,7 @@ try { const raw = localStorage.getItem(SAVE_KEY); if (raw) { const old = JSON.pa
   const st = save.stats, was = old.stats || {};
   if (was.soldiers === undefined) { st.soldiers = headcount(SQUAD, st.hpLost); st.civilians = headcount(CROWD, st.bombed); st.conscripts = headcount(SQUAD, st.potions); persist(); }
 } } catch (e) {}
-// 엔딩 검토용 예시 기록 (시작 화면의 '엔딩 시나리오 보기', 주소의 ?ending). 의도적으로 넘긴 필드가 있는 플레이다.
+// 엔딩 검토용 예시 기록 (주소의 ?ending). 의도적으로 넘긴 필드가 있는 플레이다.
 // 실제 저장 기록은 읽지도 쓰지도 않는다.
 const SAMPLE = { score: 31, stats: { defused: 87, stepped: 6, hpLost: 23, bombed: 214, idleFields: 9, hurriedFields: 4, potions: 5, mags: 5, soldiers: 236, civilians: 8617, conscripts: 48 },
   log: [[3, 0], [4, 0], [6, 0], [9, 0], [9, 3, 9, 127], [0, 16, 12, 652, 1], [0, 21, 7, 831, 1], [0, 28, 14, 1109, 1], [0, 36, 8, 1457, 0, 37], [0, 48, 11, 1893, 0, 31]]
@@ -995,7 +995,6 @@ function titleScreen(intro) {
     <div class="row">
       ${save.experienced !== null ? `<button id="tutBtn" style="font-size:12px;border-width:2px;color:#777;border-color:#777">튜토리얼</button>` : ''}
       ${info ? `<button id="resetBtn" style="font-size:12px;border-width:2px;color:#777;border-color:#777">기록 지우기</button>` : ''}
-      <button id="endBtn" style="font-size:12px;border-width:2px;color:#777;border-color:#777">엔딩 시나리오 보기</button>
     </div>
   `);
   if (!intro) return ready();
@@ -1009,7 +1008,6 @@ function titleScreen(intro) {
       return;
     }
     overlay.onclick = null; audio();
-    if (e.target.id === 'endBtn') return finale(SAMPLE);   // 테스트용
     SFX.clear();
     if (e.target.id === 'tutBtn') { hideOverlay(); startTutorial(); }
     else if (save.experienced === null) askExperience();
