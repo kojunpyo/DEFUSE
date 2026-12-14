@@ -114,9 +114,16 @@
   #talkText { font-size: 18px; line-height: 1.6; white-space: pre-wrap; word-break: keep-all; }
   #talk.wait #talkText::after { content: ' ▼'; color: var(--dim); animation: blink 1s steps(2) infinite; }
   #talkBtns { min-height: 42px; }
+  /* 진상에 다가갈수록 글자가 번지고 흔들린다. --d: 0~1 */
+  #overlay.warp #talkText, #overlay.warp .rrow span {
+    text-shadow: calc(var(--d) * 2.5px) 0 rgba(255, 43, 43, .65), calc(var(--d) * -2.5px) 0 rgba(119, 255, 255, .45);
+  }
+  #talkText i, .rrow i { font-style: normal; position: relative; }
   .row { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
   .blink { animation: blink 1s steps(2) infinite; }
   @keyframes blink { 50% { opacity: 0; } }
+  #musicBtn { position: fixed; right: 10px; bottom: 10px; z-index: 11; font-size: 12px; padding: 4px 8px; border-width: 2px; color: var(--dim); border-color: #444; background: #000; }
+  #musicBtn:hover { color: var(--yellow); border-color: var(--yellow); }
   #whiteflash { position: fixed; inset: 0; background: #fff; pointer-events: none; opacity: 0; z-index: 5; }
   #whiteflash.go { animation: wf .6s steps(4) 1; }
   @keyframes wf { 0%{opacity:1} 100%{opacity:0} }
@@ -141,6 +148,7 @@
 </div>
 <div id="whiteflash"></div>
 <div id="overlay"></div>
+<button id="musicBtn"></button>
 
 <script>
 /* =====================================================================
@@ -180,7 +188,11 @@ function persist() { if (ENDING_PREVIEW) return; try { localStorage.setItem(SAVE
 
 // ---------- 사운드 (WebAudio 합성) ----------
 let AC = null;
-function audio() { if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} } return AC; }
+function audio() {
+  if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
+  if (AC && AC.state === 'suspended') AC.resume().catch(() => {});  // 첫 클릭 전에는 브라우저가 소리를 막는다
+  return AC;
+}
 function tone(freq, dur = .06, type = 'square', vol = .06, slide = 0) {
   const ac = audio(); if (!ac) return;
   const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime;
@@ -216,6 +228,156 @@ const $ = id => document.getElementById(id);
 const app = $('app'), boardEl = $('board'), canvas = $('arena'), ctx = canvas.getContext('2d');
 const overlay = $('overlay');
 
+// ---------- 배경음악: 직접 쓴 평화로운 8비트 곡 (16마디 반복) ----------
+// 악보 한 글자 묶음 = 8분음표. '-' 앞 음을 늘임, '.' 쉼표.
+// 처음 한 번 악보를 통째로 소리로 구워 두고 이음매 없이 반복한다. 폭격 중에도 멈추지 않는다.
+// 엔딩에서는 같은 곡이 이어지다가, 대사가 진상에 다가갈수록 잡음이 끼고 늘어지며 단조로 썩어 간다 (Bgm.dread).
+const BGM_BPM = 88, BGM_VOL = .1;
+const BGM_LEAD = `
+  E5 - G5 - E5 D5 C5 -    C5 - D5 E5 - - . .     A4 - C5 - D5 C5 A4 -    D5 - - B4 G4 - . .
+  E5 - G5 - E5 D5 C5 -    B4 - D5 E5 - - . .     A5 - G5 E5 D5 - B4 D5   C5 - - - . . . .
+  A5 - - G5 A5 - C6 -     G5 - E5 - G5 - - .     F5 - E5 D5 F5 - A5 -    G5 - - - D5 - . .
+  E5 - G5 - E5 D5 C5 -    A4 - C5 E5 - - D5 -    C5 - A4 C5 D5 - B4 -    C5 - - - - - . .`;
+// 반 마디마다 화음 하나
+const BGM_CHORDS = 'C C Am Am F F G G  C C Em Em F G C C  F F C C Dm Dm G G  C C Am Am F G C C';
+const CHORD_NOTES = { C: ['C3', 'G3', 'C4', 'E4'], Am: ['A2', 'E3', 'A3', 'C4'], F: ['F2', 'C3', 'A3', 'C4'],
+                      G: ['G2', 'D3', 'G3', 'B3'], Em: ['E2', 'B2', 'G3', 'B3'], Dm: ['D3', 'A3', 'D4', 'F4'] };
+const Bgm = {
+  on: (() => { try { return localStorage.getItem('defuse-music') !== 'off'; } catch (e) { return true; } })(),
+  want: false, buf: null, baking: false, fx: null, gain: null, mood: 0,
+  play() { this.want = true; this.update(); },
+  stop(fade = .6) { this.want = false; this.mood = 0; this.update(fade); },
+  toggle() {
+    this.on = !this.on;
+    try { localStorage.setItem('defuse-music', this.on ? 'on' : 'off'); } catch (e) {}
+    this.update();
+  },
+  update(fade = .15) {
+    $('musicBtn').textContent = this.on ? '음악 켬' : '음악 끔';
+    const ac = this.want && this.on ? audio() : AC; if (!ac) return;
+    if (this.want && this.on && !this.fx) {
+      if (!this.buf) return this.bake();
+      this.start(ac);
+    }
+    if (!this.fx) return;
+    const audible = this.want && this.on && !document.hidden;
+    this.gain.gain.cancelScheduledValues(ac.currentTime);
+    this.gain.gain.setTargetAtTime(audible ? BGM_VOL : 0, ac.currentTime, fade);
+    if (!this.want) {   // 다음 출격 때는 처음부터
+      this.fx.sources.forEach(x => x.stop(ac.currentTime + 4)); this.fx = null;
+    }
+  },
+  // 원곡과 단조판을 같은 박자로 함께 틀어 두고, 평소에는 원곡만 들리게 한다.
+  //   원곡·단조판 → bus ┬ dry ─────────────┐
+  //                     └ 뭉갠 소리 → crush ┼→ gain → 스피커
+  //   지직거리는 잡음, 낮은 울림 ───────────┘
+  start(ac) {
+    const G = v => { const g = ac.createGain(); g.gain.value = v; return g; };
+    const loop = (buffer, from, to) => {
+      const x = ac.createBufferSource(); x.buffer = buffer; x.loop = true; x.loopStart = from; x.loopEnd = to; return x;
+    };
+    const { from, to } = this.buf, out = this.gain = G(0); out.connect(ac.destination);
+    const major = loop(this.buf.major, from, to), minor = loop(this.buf.minor, from, to), hiss = loop(this.buf.noise, 0, this.buf.noise.duration);
+    const fx = this.fx = { tunes: [major, minor], major: G(1), minor: G(0), bus: G(1), dry: G(1), crush: G(0), noise: G(0), drone: G(0), wow: G(0) };
+    major.connect(fx.major).connect(fx.bus); minor.connect(fx.minor).connect(fx.bus);
+    fx.bus.connect(fx.dry).connect(out);
+    const shape = ac.createWaveShaper(), mud = ac.createBiquadFilter();
+    shape.curve = Float32Array.from({ length: 1025 }, (_, i) => Math.round(Math.tanh((i / 512 - 1) * 3) * 4) / 4);  // 거친 저음질
+    mud.type = 'lowpass'; mud.frequency.value = 1500;
+    fx.bus.connect(shape).connect(mud).connect(fx.crush).connect(out);
+    hiss.connect(fx.noise).connect(out);
+    const osc = hz => { const o = ac.createOscillator(); o.frequency.value = hz; return o; };
+    const low = osc(49), low2 = osc(51.9), wow = osc(.37);   // 반음 어긋난 두 저음이 맥놀이를 만든다
+    low.type = low2.type = 'sawtooth';
+    const dark = ac.createBiquadFilter(); dark.type = 'lowpass'; dark.frequency.value = 240;
+    low.connect(dark); low2.connect(dark); dark.connect(fx.drone).connect(out);
+    wow.connect(fx.wow); fx.tunes.forEach(x => fx.wow.connect(x.playbackRate));   // 늘어진 테이프처럼 음이 흔들린다
+    fx.sources = [major, minor, hiss, low, low2, wow];
+    const at = ac.currentTime + .02; fx.sources.forEach(x => x.start(at));
+    if (this.mood) this.dread(this.mood, .05);
+  },
+  // d: 0 = 평소의 곡, 1 = 완전히 망가진 곡
+  dread(d, slow = 1.6) {
+    this.mood = d;
+    const fx = this.fx; if (!fx) return;
+    const t = AC.currentTime, mix = Math.min(1, Math.max(0, (d - .25) / .4));
+    const to = (param, v) => { param.cancelScheduledValues(t); param.setTargetAtTime(v, t, slow); };
+    to(fx.noise.gain, d ? .25 + .75 * d : 0);
+    to(fx.major.gain, 1 - mix); to(fx.minor.gain, mix);
+    fx.tunes.forEach(x => to(x.playbackRate, 1 - .42 * Math.pow(d, 1.3)));
+    to(fx.wow.gain, .03 * d);
+    to(fx.dry.gain, 1 - .8 * d); to(fx.crush.gain, .7 * d);
+    to(fx.drone.gain, Math.max(0, d - .35) * 1.1);
+  },
+  // 음악이 잠깐 끊긴다. 엔딩이 글자를 일그러뜨릴 때 함께 부른다
+  glitch() {
+    if (!this.fx) return;
+    const g = this.fx.bus.gain; let t = AC.currentTime + .02;
+    g.cancelScheduledValues(t);
+    for (let k = 0, n = 1 + Math.floor(Math.random() * 3); k < n; k++) {
+      g.setValueAtTime(0, t); t += .05 + Math.random() * .16;
+      g.setValueAtTime(1, t); t += .04 + Math.random() * .1;
+    }
+  },
+  async bake() {
+    if (this.baking) return; this.baking = true;
+    try {
+      const [major, minor] = await Promise.all([this.render(false), this.render(true)]);
+      this.buf = { from: major.from, to: major.to, major: major.audio, minor: minor.audio, noise: this.hiss() };
+      this.update();
+    } catch (e) { console.warn('배경음악을 만들지 못했다', e); }
+    this.baking = false;
+  },
+  // 먼지 낀 레코드 같은 잡음: 쉬익 소리 + 불규칙하게 튀는 소리
+  hiss() {
+    const rate = 22050, n = rate * 7, b = new AudioBuffer({ length: n, sampleRate: rate, numberOfChannels: 1 }), d = b.getChannelData(0);
+    for (let i = 0, pop = 0; i < n; i++) {
+      if (Math.random() < 9 / rate) pop = (Math.random() < .5 ? -1 : 1) * (.3 + Math.random() * .6);
+      d[i] = (Math.random() * 2 - 1) * .13 + pop * (Math.random() * .6 + .4); pop *= .93;
+    }
+    return b;
+  },
+  async render(sad) {
+    const RATE = 22050, TAIL = 2, step = 30 / BGM_BPM;
+    const lead = BGM_LEAD.trim().split(/\s+/), chords = BGM_CHORDS.split(/\s+/), len = lead.length * step;
+    const ac = new OfflineAudioContext(1, Math.ceil((len + TAIL) * RATE), RATE);
+    const echo = ac.createDelay(2), wet = ac.createGain(), tap = ac.createBiquadFilter();
+    echo.delayTime.value = step * 1.5; wet.gain.value = .3; tap.type = 'lowpass'; tap.frequency.value = 1800;
+    echo.connect(tap).connect(wet).connect(ac.destination); wet.connect(echo);
+    const N = 24, im = new Float32Array(N), re = new Float32Array(N);   // 25% 펄스파
+    for (let k = 1; k < N; k++) { im[k] = 2 * (1 - Math.cos(k * Math.PI / 2)) / (k * Math.PI); re[k] = 2 * Math.sin(k * Math.PI / 2) / (k * Math.PI); }
+    const pulse = ac.createPeriodicWave(re, im);
+    // sad: 미, 라, 시를 반음 내려 같은 곡을 단조로 만든다
+    const hz = name => 440 * Math.pow(2, ('C D EF G A B'.indexOf(name[0]) - 9 - (sad && 'EAB'.includes(name[0]) ? 1 : 0)) / 12 + (+name[1] - 4));
+    const note = (name, at, dur, vol, wave, send) => {
+      if (at >= len + TAIL) return;
+      const o = ac.createOscillator(), g = ac.createGain();
+      if (wave) o.type = wave; else o.setPeriodicWave(pulse);
+      o.frequency.value = hz(name);
+      g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(vol, at + .012);
+      g.gain.linearRampToValueAtTime(vol * .45, at + dur * .85); g.gain.linearRampToValueAtTime(0, at + dur);
+      o.connect(g); g.connect(ac.destination); if (send) g.connect(echo);
+      o.start(at); o.stop(at + dur + .01);
+    };
+    for (const t0 of [0, len]) {   // 두 번째 바퀴의 앞부분까지 구워야 메아리가 끊기지 않고 이어진다
+      lead.forEach((x, i) => {
+        if (x === '-' || x === '.') return;
+        let n = 1; while (lead[i + n] === '-') n++;
+        note(x, t0 + i * step, n * step * .95, .3, null, true);
+      });
+      chords.forEach((c, i) => {
+        const at = t0 + i * 4 * step, v = CHORD_NOTES[c];
+        note(v[0], at, step * 3.8, .5, 'triangle');
+        [1, 2, 3, 2].forEach((k, j) => note(v[k], at + j * step, step * .9, .11, 'square'));
+      });
+    }
+    return { audio: await ac.startRendering(), from: TAIL, to: TAIL + len };
+  },
+};
+document.addEventListener('visibilitychange', () => Bgm.update());
+$('musicBtn').onclick = () => Bgm.toggle();
+Bgm.update();
+
 // ---------- 대사창 (타자기) ----------
 let sayToken = 0;
 function say(text, speed = 38) {
@@ -237,7 +399,7 @@ let stageToken = 0;
 let flagMode = false, magMode = false;
 
 function startRun() {
-  save.runs++; persist();
+  save.runs++; persist(); Bgm.play();
   run = { hp: save.maxHp, score: 0, hpShown: false, stage: 0 };
   $('hpwrap').classList.remove('show'); app.classList.remove('tutorial');
   updateScore();
@@ -271,20 +433,92 @@ function neighbors(cell) {
   }
   return out;
 }
+// 첫 클릭 주변 3x3은 안전. 모든 지뢰는 최소 하나의 숫자칸과 이웃해야 '해체' 가능.
+// 그리고 찍지 않고 숫자만으로 끝까지 풀리는 판만 쓴다 (noGuess 참고).
 function generate(safe) {
-  // 첫 클릭 주변 3x3은 안전. 모든 지뢰는 최소 하나의 숫자칸과 이웃해야 '해체' 가능.
-  for (let tries = 0; tries < 200; tries++) {
-    S.cells.forEach(c => { c.mine = false; c.n = 0; });
-    const banned = new Set(safe ? [safe, ...neighbors(safe)] : []);
-    const pool = S.cells.filter(c => !banned.has(c));
+  const { rows, cols } = S, total = rows * cols, near = S.cells.map(c => neighbors(c).map(x => idx(x.r, x.c)));
+  const banned = new Set(safe ? [safe, ...neighbors(safe)].map(c => idx(c.r, c.c)) : []);
+  const pool = []; for (let i = 0; i < total; i++) if (!banned.has(i)) pool.push(i);
+  const pick = list => list[Math.floor(Math.random() * list.length)];
+  const scatter = () => {
+    const mine = new Uint8Array(total);
     for (let k = 0; k < S.mines; k++) {
       const j = k + Math.floor(Math.random() * (pool.length - k));
-      [pool[k], pool[j]] = [pool[j], pool[k]]; pool[k].mine = true;
+      [pool[k], pool[j]] = [pool[j], pool[k]]; mine[pool[k]] = 1;
     }
-    S.cells.forEach(c => c.n = neighbors(c).filter(x => x.mine).length);
-    if (S.cells.every(c => !c.mine || neighbors(c).some(x => !x.mine))) break;
+    return mine;
+  };
+  const reachable = mine => mine.every((m, i) => !m || near[i].some(x => !mine[x]));
+  let mine = scatter();
+  if (!safe) while (!reachable(mine)) mine = scatter();   // 한 번도 열지 않고 폭격당한 판: 풀 사람이 없다
+  else {
+    const start = idx(safe.r, safe.c);
+    let best = noGuess(mine, near, start), stale = 0;
+    // 막힌 곳의 지뢰 하나를 다른 칸과 맞바꿔 보고, 더 멀리 풀리면 받아들인다. 나아지지 않으면 새로 뿌린다.
+    while (best.left || !reachable(mine)) {
+      if (!best.left || stale++ > 80) { mine = scatter(); best = noGuess(mine, near, start); stale = 0; continue; }
+      const from = pick(best.stuck), to = pick(pool);
+      if (mine[from] === mine[to]) continue;
+      const next = mine.slice(); next[from] = mine[to]; next[to] = mine[from];
+      const got = noGuess(next, near, start);
+      if (got.left < best.left) stale = 0;
+      if (got.left <= best.left) { mine = next; best = got; }
+    }
   }
+  S.cells.forEach((c, i) => { c.mine = !!mine[i]; });
+  S.cells.forEach(c => { c.n = neighbors(c).filter(x => x.mine).length; });
   S.generated = true;
+}
+// 사람처럼 숫자만 보고 풀어 본다. left: 끝내 열지 못한 안전한 칸 수 (0이면 찍을 필요가 없는 판), stuck: 막힌 경계의 칸들.
+// 쓰는 추론은 둘뿐이다. ① 숫자 하나: 남은 지뢰가 0이거나 남은 칸 수와 같다  ② 숫자 둘을 비교: 1-2 같은 꼴
+function noGuess(mine, near, start) {
+  const OPEN = 1, MINE = 2, total = mine.length, st = new Uint8Array(total), num = new Uint8Array(total);
+  let left = 0;
+  for (let i = 0; i < total; i++) { if (!mine[i]) left++; for (const x of near[i]) num[i] += mine[x]; }
+  const open = i => {
+    const stack = [i];
+    while (stack.length) {
+      const c = stack.pop(); if (st[c]) continue;
+      st[c] = OPEN; left--;
+      if (!num[c]) for (const x of near[c]) if (!st[x]) stack.push(x);
+    }
+  };
+  const rule = i => {   // 이 숫자가 말해 주는 것: cells 안에 지뢰가 need개
+    const cells = []; let need = num[i];
+    for (const x of near[i]) { if (!st[x]) cells.push(x); else if (st[x] === MINE) need--; }
+    return { cells, need };
+  };
+  const settle = (cells, isMine) => cells.forEach(x => { if (isMine) st[x] = MINE; else open(x); });
+  open(start);
+  for (let moved = true; moved && left;) {
+    moved = false;
+    for (let i = 0; i < total; i++) {
+      if (st[i] !== OPEN || !num[i]) continue;
+      const { cells, need } = rule(i);
+      if (cells.length && (need === 0 || need === cells.length)) { settle(cells, need > 0); moved = true; }
+    }
+    if (moved) continue;
+    const rules = [], at = new Map();
+    for (let i = 0; i < total; i++) if (st[i] === OPEN && num[i]) {
+      const r = rule(i); if (!r.cells.length) continue;
+      rules.push(r); r.cells.forEach(x => { if (!at.has(x)) at.set(x, []); at.get(x).push(r); });
+    }
+    for (const A of rules) {
+      for (const B of new Set(A.cells.flatMap(x => at.get(x)))) {
+        if (A === B) continue;
+        const onlyA = A.cells.filter(x => !B.cells.includes(x));
+        if (A.need - B.need !== onlyA.length) continue;   // A에만 있는 칸은 전부 지뢰, B에만 있는 칸은 전부 안전
+        const onlyB = B.cells.filter(x => !A.cells.includes(x));
+        if (!onlyA.length && !onlyB.length) continue;
+        settle(onlyA, true); settle(onlyB, false); moved = true; break;
+      }
+      if (moved) break;
+    }
+  }
+  const stuck = [];
+  if (left) for (let i = 0; i < total; i++) if (!st[i] && near[i].some(x => st[x] === OPEN)) stuck.push(i);
+  if (left && !stuck.length) for (let i = 0; i < total; i++) if (st[i] !== OPEN) stuck.push(i);   // 지뢰로 둘러막힌 구석
+  return { left, stuck };
 }
 function reveal(cell) {
   if (cell.open || cell.flag || cell.defused || cell.exploded) return;
@@ -475,7 +709,7 @@ const TUT = {
   6: { next: true, text: '' },
 };
 function startTutorial() {
-  stageToken++;
+  stageToken++; Bgm.play();
   run = { hp: 0, score: 0, hpShown: false, stage: 0 };
   $('hpwrap').classList.remove('show'); app.classList.add('tutorial'); updateScore();
   const rows = 5, cols = 5;
@@ -725,11 +959,12 @@ function gameOver() {
 // ---------- 엔딩: 보고서에 서명하는 대화 ----------
 // 대본만 고치려면 endingScript()만 보면 된다. 줄거리와 설정은 '시나리오.md'에 있다.
 //   line(화자, 대사, 보고서에 적힐 줄)   화자: hq 본부 / clerk 기록병 / me 나(플레이어)
+//        line의 넷째 값 mood: 이 대사부터 음악과 글자가 망가지는 정도 (0~1). 'silence'면 음악이 뚝 끊기고 글자가 또렷해진다
 //   ask([내 대답, [[화자, 대사, 보고서 줄], ...]], ...)   플레이어가 고르는 대답
 const SPEAKER = { hq: '본부 (무전)', clerk: '기록병', me: '나' };
 function endingScript(st, score) {
   const D = [], n = v => v.toLocaleString('ko-KR');
-  const line = (who, text, row) => D.push({ who, text, row });
+  const line = (who, text, row, mood) => D.push({ who, text, row, mood });
   const ask = (...options) => D.push({ options });
   const soldiers = st.hpLost * SOLDIERS_PER_HP, civilians = st.bombed * CIVILIANS_PER_MISSILE;
 
@@ -747,16 +982,16 @@ function endingScript(st, score) {
   line('clerk', `취소된 미사일, ${n(score)}발.`, ['취소된 미사일', `${n(score)}발`]);
   line('clerk', '두 숫자가 똑같습니다. 제가 잘못 옮긴 겁니까?');
   line('me', '맞게 적었어. 지뢰 하나에 한 발씩 잡아 둔 거니까. 사람이 걷어내면 그 한 발은 안 쏴.');
-  line('clerk', '못 걷어낸 지뢰는요?');
+  line('clerk', '못 걷어낸 지뢰는요?', null, .1);
   line('me', '본대가 지나갈 시각이 되면 쏜다. 그래야 길이 열리지.');
-  line('clerk', '……적이 쏜 줄 알았습니다.');
-  line('me', '우리 거야. 다음.');
+  line('clerk', '……적이 쏜 줄 알았습니다.', null, .2);
+  line('me', '우리 거야. 다음.', null, .4);
 
   // 3. 하얀 불빛
   if (st.hpLost) {
     line('clerk', `다음은 공병입니다. 상황판에서 ${n(st.hpLost)}칸이 줄었습니다.`);
     line('me', `한 칸이 한 분대야. ${SOLDIERS_PER_HP}명씩 잡아.`);
-    line('clerk', `그럼…… ${n(soldiers)}명입니다.`, ['돌아오지 못한 공병', `${n(soldiers)}명`, 'lost']);
+    line('clerk', `그럼…… ${n(soldiers)}명입니다.`, ['돌아오지 못한 공병', `${n(soldiers)}명`, 'lost'], .5);
     if (st.stepped) {
       line('clerk', st.bombed ? `그중 ${n(st.stepped)}개 분대는 지뢰를 밟았습니다.` : '전부 지뢰를 밟은 분대입니다.');
       line('me', '내가 열라고 한 칸이야. 그대로 적어.');
@@ -767,7 +1002,7 @@ function endingScript(st, score) {
       line('clerk', '쏘기 전에 빼낼 수는 없었습니까?');
       line('me', '지뢰밭 한가운데야. 길이 다 열려야 나온다.');
       line('clerk', '그 분대도…… 알고 있었습니까?');
-      line('me', '물어보는 사람은 없었어.');
+      line('me', '물어보는 사람은 없었어.', null, .6);
     }
   } else {
     line('clerk', '다음은 공병입니다. 상황판에서 한 칸도 줄지 않았습니다.');
@@ -776,10 +1011,10 @@ function endingScript(st, score) {
 
   // 4. 마을
   line('clerk', '주민을 적는 칸이 있습니다. 작전 지역은 들판이라고 되어 있는데요.');
-  line('me', `지도에만 그래. ${VILLAGES.join(', ')}…… 다 사람 살던 데야.`);
+  line('me', `지도에만 그래. ${VILLAGES.join(', ')}…… 다 사람 살던 데야.`, null, .7);
   if (st.bombed) {
     line('clerk', `떨어진 미사일이 모두 ${n(st.bombed)}발입니다. 주민은 몇 명으로 적습니까?`);
-    line('me', `한 발에 ${CIVILIANS_PER_MISSILE}명.`, ['불빛에 모여 있던 주민', `${n(civilians)}명`, 'lost']);
+    line('me', `한 발에 ${CIVILIANS_PER_MISSILE}명.`, ['불빛에 모여 있던 주민', `${n(civilians)}명`, 'lost'], .8);
     line('clerk', '……대피를 안 한 겁니까?');
     line('me', '캄캄한데 불이 하나 켜져 있으면 다 그리로 모여. 군인 옆이면 안전할 줄 알고.');
   } else {
@@ -790,7 +1025,7 @@ function endingScript(st, score) {
     line('clerk', '부대가 전멸할 때마다 받으신 보급품은 어디에 적습니까? 알파하고 브라보입니다.');
     line('me', '인원란에.');
     line('clerk', '……물자가 아닙니까?');
-    line('me', '알파는 보충병이야. 지나온 마을에서 한 분대씩 데려왔어.', ['보급품 알파', `끌려온 주민 ${n(st.potions * SOLDIERS_PER_HP)}명`]);
+    line('me', '알파는 보충병이야. 지나온 마을에서 한 분대씩 데려왔어.', ['보급품 알파', `끌려온 주민 ${n(st.potions * SOLDIERS_PER_HP)}명`], .85);
     line('clerk', '브라보는요?');
     line('me', '그 가족들. 지뢰 묻힌 자리를 짚으면 아들을 돌려보내 준다고 했지.', ['보급품 브라보', `지뢰를 짚은 주민 ${n(st.mags)}명`]);
     line('clerk', '돌려보내셨습니까?');
@@ -806,7 +1041,7 @@ function endingScript(st, score) {
   }
   if (st.hurry) {
     line('clerk', `유도등이 깜빡인 기록이 ${n(st.hurry)}번 있습니다. 고장입니까?`);
-    line('me', '신호야. 지금 쏴도 된다는.', ['발사를 재촉한 신호', `${n(st.hurry)}번`]);
+    line('me', '신호야. 지금 쏴도 된다는.', ['발사를 재촉한 신호', `${n(st.hurry)}번`], .9);
     line('clerk', '아직 시각이 남아 있었습니다. 사유는 뭐라고 적습니까?');
     ask(['기다릴 이유가 없었어.', [['clerk', '……그대로 적겠습니다.']]],
         ['어차피 결과는 같아.', [['clerk', '……네. 결과는 같습니다.']]]);
@@ -815,7 +1050,7 @@ function endingScript(st, score) {
   // 6. 합계와 서명
   const total = soldiers + civilians;
   if (total) {
-    line('clerk', `합치면…… ${n(total)}명입니다. 이게 맞습니까?`, ['합계', `${n(total)}명`, 'lost sum']);
+    line('clerk', `합치면…… ${n(total)}명입니다. 이게 맞습니까?`, ['합계', `${n(total)}명`, 'lost sum'], 1);
     line('me', '맞아.');
   } else {
     line('clerk', '합치면 0명입니다. 제가 잘못 적은 겁니까?', ['합계', '0명', 'sum']);
@@ -839,7 +1074,7 @@ function endingScript(st, score) {
       ['me', '그럼 기다려야지.'],
       ['clerk', '칸은 만들었습니다. 몇 명으로 적습니까?'],
       ['me', '이번에는 가서 세어 와.'],
-      ['hq', '본대가 멈췄다. 무슨 일인가.'],
+      ['hq', '본대가 멈췄다. 무슨 일인가.', null, 'silence'],
       ['me', '......사람을 세고 있습니다.'],
     ], 'title'],
   ] });
@@ -849,6 +1084,7 @@ function endingScript(st, score) {
 function ending() {
   S.state = 'over'; stageToken++;
   save.cleared++; persist();
+  Bgm.play();   // 하던 음악이 그대로 이어진다. 망가지는 시점은 대본의 mood가 정한다.
   showOverlay(`
     <div id="report"><h2>작전 결과 보고</h2></div>
     <div class="box" id="talk"><div id="talkWho"></div><div id="talkText"></div></div>
@@ -857,6 +1093,43 @@ function ending() {
   const talk = $('talk'), textEl = $('talkText'), btns = $('talkBtns');
   let cur = null, pos = 0, timer = 0, after = null;
 
+  // ----- 일그러짐: 대본의 mood에 맞춰 음악과 글자가 함께 망가진다 -----
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;   // 움직임 줄이기를 켠 사람에게는 번짐만
+  let mood = 0, warpTimer = 0;
+  function setMood(m) {
+    clearTimeout(warpTimer);
+    mood = m === 'silence' ? 0 : m;                    // 음악이 끊기는 순간 글자도 또렷해진다
+    if (mood) Bgm.dread(mood); else Bgm.stop(.02);
+    overlay.classList.toggle('warp', mood > 0); overlay.style.setProperty('--d', mood);
+    if (mood >= .3) warpTimer = setTimeout(tear, 900);
+  }
+  // 글자 하나가 잠깐 숫자로 바뀌었다 돌아온다. 사람이 숫자로 적히는 보고서이기 때문이다.
+  function toDigit(el, ms) {
+    const ch = el.dataset.c || (el.dataset.c = el.textContent);
+    if (!/[가-힣]/.test(ch)) return;
+    el.textContent = '０１２３４５６７８９'[Math.floor(Math.random() * 10)];
+    setTimeout(() => { el.textContent = ch; }, ms);
+  }
+  function tear() {
+    Bgm.glitch();
+    if (!calm) {
+      const some = [...talk.querySelectorAll('i'), ...$('report').querySelectorAll('i')];
+      for (let k = 0; k < 3; k++) setTimeout(() => {
+        some.forEach(el => { if (Math.random() < mood * .3) toDigit(el, 80); });
+        talk.style.transform = mood ? `translateX(${Math.round((Math.random() - .5) * 14 * mood)}px)` : '';
+      }, k * 110);
+      setTimeout(() => { talk.style.transform = ''; }, 330);
+    }
+    warpTimer = setTimeout(tear, 1200 + Math.random() * (5200 - 3200 * mood));
+  }
+  // 글자를 한 자씩 따로 담는다. 망가질수록 줄이 들쭉날쭉해진다.
+  function put(el, ch) {
+    const i = document.createElement('i'); i.textContent = ch; el.appendChild(i);
+    if (calm || mood < .3) return;
+    i.style.top = ((Math.random() - .5) * 7 * mood).toFixed(1) + 'px';
+    if (Math.random() < mood * .3) toDigit(i, 120);
+  }
+
   function advance() {
     if (btns.childElementCount) return;                 // 대답을 고르는 중
     if (cur && pos < cur.text.length) return finish();  // 타자 중이면 한 번에 보여준다
@@ -864,18 +1137,20 @@ function ending() {
     if (!next) return leave();
     if (next.options) return choose(next.options);
     cur = next; pos = 0;
+    if (cur.mood) setMood(cur.mood);
     talk.className = 'box ' + cur.who;
     $('talkWho').textContent = SPEAKER[cur.who]; textEl.textContent = '';
     type();
   }
   function type() {
-    const ch = cur.text[pos++]; textEl.textContent += ch;
+    const ch = cur.text[pos++]; put(textEl, ch);
     if (ch.trim() && pos % 2) tone(cur.who === 'hq' ? 260 : cur.who === 'me' ? 340 : 440, .03, 'square', .02);
     if (pos >= cur.text.length) return finish();
     timer = setTimeout(type, '.…,?'.includes(ch) ? 150 : 36);
   }
   function finish() {
-    clearTimeout(timer); pos = cur.text.length; textEl.textContent = cur.text;
+    clearTimeout(timer);
+    while (pos < cur.text.length) put(textEl, cur.text[pos++]);
     talk.classList.add('wait');
     if (cur.row) addRow(cur.row);
     cur.row = null;
@@ -884,7 +1159,11 @@ function ending() {
     const rep = $('report');
     if (row === 'open') return rep.classList.add('show');
     const d = document.createElement('div'); d.className = 'rrow ' + (row[2] || '');
-    row.slice(0, 2).forEach(v => { const s = document.createElement('span'); s.textContent = v; d.appendChild(s); });
+    row.slice(0, 2).forEach((v, k) => {
+      const s = document.createElement('span'); d.appendChild(s);
+      if (k) s.textContent = v;                        // 숫자는 늘 읽을 수 있게 둔다
+      else [...v].forEach(ch => { const i = document.createElement('i'); i.textContent = ch; s.appendChild(i); });
+    });
     rep.appendChild(d);
   }
   function choose(options) {
@@ -893,14 +1172,15 @@ function ending() {
       const b = document.createElement('button'); b.textContent = label;
       b.onclick = e => {
         e.stopPropagation(); btns.textContent = ''; after = then || null;
-        queue.unshift({ who: 'me', text: label }, ...replies.map(([who, text, row]) => ({ who, text, row })));
+        queue.unshift({ who: 'me', text: label }, ...replies.map(([who, text, row, mood]) => ({ who, text, row, mood })));
         cur = null; advance();
       };
       btns.appendChild(b);
     });
   }
   function leave() {
-    overlay.onclick = null;
+    overlay.onclick = null; Bgm.stop();
+    clearTimeout(warpTimer); mood = 0; overlay.classList.remove('warp');
     if (after === 'again') { hideOverlay(); startRun(); } else titleScreen();
   }
   overlay.onclick = advance;
