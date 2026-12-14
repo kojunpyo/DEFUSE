@@ -119,6 +119,28 @@
     text-shadow: calc(var(--d) * 2.5px) 0 rgba(255, 43, 43, .65), calc(var(--d) * -2.5px) 0 rgba(119, 255, 255, .45);
   }
   #talkText i, .rrow i { font-style: normal; }
+  /* ---------- 병사 장면: 검은 화면에 글자만 ---------- */
+  #field { width: min(640px, 100%); min-height: 120px; text-align: left; }
+  #fieldWho { min-height: 1.4em; line-height: 1.4; font-size: 14px; color: var(--dim); margin-bottom: 6px; }
+  #fieldText { min-height: 3.4em; font-size: 18px; line-height: 1.7; word-break: keep-all; }
+  #field.radio #fieldText { color: #9a9a9a; }
+  #field.wait #fieldText::after { content: ' ▼'; color: #444; animation: blink 1s steps(2) infinite; }
+  /* 바람 소리가 이상해진 뒤로 글자가 떨린다. 뒤로 갈수록 크고 빠르게 */
+  #field.shake1 #fieldText { --s: 1px; animation: tremble .45s steps(1) infinite; }
+  #field.shake2 #fieldText { --s: 1.4px; animation: tremble .3s steps(1) infinite; }
+  #field.shake3 #fieldText { --s: 2px; animation: tremble .2s steps(1) infinite; }
+  /* 외치는 대사: 글자가 커지고 더 떨린다. 마지막 외침(scream)은 더 크고 거칠게 */
+  #field.shout #fieldText { font-size: clamp(20px, 5vw, 25px); line-height: 1.4; --s: 3px; animation: tremble .16s steps(1) infinite; }
+  #field.scream #fieldText { font-size: clamp(42px, 12vw, 75px); line-height: 1.2; white-space: nowrap; text-align: center; --s: 7px; animation: tremble .1s steps(1) infinite; }
+  @keyframes tremble {
+    0% { transform: translate(var(--s), calc(var(--s) * -.6)); } 20% { transform: translate(calc(var(--s) * -1), calc(var(--s) * .4)); }
+    40% { transform: translate(calc(var(--s) * .5), var(--s)); } 60% { transform: translate(calc(var(--s) * -.7), calc(var(--s) * -1)); }
+    80% { transform: translate(calc(var(--s) * .9), calc(var(--s) * .5)); }
+  }
+  @media (prefers-reduced-motion: reduce) { #field #fieldText { animation: none !important; } }
+  body.black #musicBtn { visibility: hidden; }
+  #overlay.fadeout > * { opacity: 0; transition: opacity 2s linear; }
+  #overlay.intro > .late { visibility: hidden; }
   .row { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
   .blink { animation: blink 1s steps(2) infinite; }
   @keyframes blink { 50% { opacity: 0; } }
@@ -185,7 +207,7 @@ function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save));
 // ---------- 사운드 (WebAudio 합성) ----------
 let AC = null;
 function audio() {
-  if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
+  if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); AC.out = AC.createGain(); AC.out.connect(AC.destination); } catch (e) {} }
   if (AC && AC.state === 'suspended') AC.resume().catch(() => {});  // 첫 클릭 전에는 브라우저가 소리를 막는다
   return AC;
 }
@@ -195,7 +217,7 @@ function tone(freq, dur = .06, type = 'square', vol = .06, slide = 0) {
   o.type = type; o.frequency.setValueAtTime(freq, t);
   if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, freq + slide), t + dur);
   g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
-  o.connect(g).connect(ac.destination); o.start(t); o.stop(t + dur + .02);
+  o.connect(g).connect(ac.out); o.start(t); o.stop(t + dur + .02);
 }
 function noise(dur = .5, vol = .4, cutoff = 1200) {
   const ac = audio(); if (!ac) return;
@@ -204,9 +226,26 @@ function noise(dur = .5, vol = .4, cutoff = 1200) {
   const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain(), t = ac.currentTime;
   f.type = 'lowpass'; f.frequency.setValueAtTime(cutoff, t); f.frequency.exponentialRampToValueAtTime(60, t + dur);
   g.gain.setValueAtTime(vol, t);
-  s.buffer = buf; s.connect(f).connect(g).connect(ac.destination); s.start(t);
+  s.buffer = buf; s.connect(f).connect(g).connect(ac.out); s.start(t);
+}
+// 무전기 잡음: 지지직. 좁은 음역의 잡음이 불규칙하게 끊긴다
+function crackle(dur, vol) {
+  const ac = audio(); if (!ac) return;
+  const n = Math.floor(ac.sampleRate * dur), buf = ac.createBuffer(1, n, ac.sampleRate), d = buf.getChannelData(0);
+  const chunk = Math.floor(ac.sampleRate * .012);
+  for (let i = 0, on = 1; i < n; i++) {
+    if (i % chunk === 0) on = Math.random() < .3 ? .12 : .5 + Math.random() * .5;
+    d[i] = (Math.random() * 2 - 1) * on;
+  }
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain(), t = ac.currentTime;
+  f.type = 'bandpass'; f.frequency.value = 2100; f.Q.value = .9;
+  g.gain.setValueAtTime(vol, t); g.gain.setValueAtTime(vol, t + dur * .8); g.gain.linearRampToValueAtTime(0, t + dur);
+  s.buffer = buf; s.connect(f).connect(g).connect(ac.out); s.start(t);
 }
 const SFX = {
+  radioOn: () => { tone(1400, .03, 'square', .03); crackle(.28, .2); },     // 송신 버튼을 누르는 소리
+  radioOff: () => { crackle(.13, .16); },                                   // 버튼을 놓는 소리
+  radioDead: () => { crackle(1.1, .13); },                                  // 말없이 열려 있는 무전
   blip: () => tone(520, .03, 'square', .025),
   open: () => tone(330, .04, 'square', .03),
   flag: () => tone(660, .05, 'square', .04),
@@ -272,7 +311,7 @@ const Bgm = {
     const loop = (buffer, from, to) => {
       const x = ac.createBufferSource(); x.buffer = buffer; x.loop = true; x.loopStart = from; x.loopEnd = to; return x;
     };
-    const { from, to } = this.buf, out = this.gain = G(0); out.connect(ac.destination);
+    const { from, to } = this.buf, out = this.gain = G(0); out.connect(ac.out);
     const major = loop(this.buf.major, from, to), minor = loop(this.buf.minor, from, to), hiss = loop(this.buf.noise, 0, this.buf.noise.duration);
     const fx = this.fx = { tunes: [major, minor], major: G(1), minor: G(0), bus: G(1), dry: G(1), crush: G(0), noise: G(0), drone: G(0), wow: G(0) };
     major.connect(fx.major).connect(fx.bus); minor.connect(fx.minor).connect(fx.bus);
@@ -373,6 +412,40 @@ const Bgm = {
 document.addEventListener('visibilitychange', () => Bgm.update());
 $('musicBtn').onclick = () => Bgm.toggle();
 Bgm.update();
+
+// ---------- 바람 소리: 병사 장면의 유일한 배경음 ----------
+const Wind = {
+  fx: null,
+  start() {
+    const ac = Bgm.on && audio(); if (!ac || this.fx) return;
+    const n = ac.sampleRate * 6, b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+    const src = ac.createBufferSource(); src.buffer = b; src.loop = true;
+    const out = ac.createGain(); out.gain.value = 0; out.connect(ac.out);
+    const sources = [src];
+    // [중심 주파수, 폭, 크기, 돌풍 주기, 주파수가 흔들리는 폭]: 낮게 깔리는 바람과 휘파람 같은 바람
+    for (const [hz, q, vol, gust, sway] of [[320, .7, 1, .13, 140], [880, 7, .9, .21, 260]]) {
+      const f = ac.createBiquadFilter(), g = ac.createGain(), o = ac.createOscillator(), toHz = ac.createGain(), toVol = ac.createGain();
+      f.type = 'bandpass'; f.frequency.value = hz; f.Q.value = q; g.gain.value = vol;
+      o.frequency.value = gust; toHz.gain.value = sway; toVol.gain.value = vol * .4;
+      o.connect(toHz).connect(f.frequency); o.connect(toVol).connect(g.gain);
+      src.connect(f).connect(g).connect(out); sources.push(o);
+    }
+    sources.forEach(x => x.start()); this.fx = { out, sources };
+  },
+  set(level) { if (this.fx) this.fx.out.gain.setTargetAtTime(.07 + .9 * level * level, AC.currentTime, 1.2); },
+  // 바람만 즉시 멎는다
+  stop() {
+    if (!this.fx) return;
+    this.fx.out.disconnect(); this.fx.sources.forEach(x => x.stop()); this.fx = null;
+  },
+  // 남은 소리까지 한순간에 모두 끊는다
+  cut() {
+    if (!AC) return;
+    const t = AC.currentTime; AC.out.gain.setValueAtTime(0, t); AC.out.gain.setValueAtTime(1, t + 2.2);
+    this.stop();
+  },
+};
 
 // ---------- 대사창 (타자기) ----------
 let sayToken = 0;
@@ -617,7 +690,7 @@ function conquer() {
   if (S.clicks === 0 && S.hurry === 0) save.stats.idleFields++;
   if (S.hurry > 0 && S.bombed) save.stats.hurriedFields++;   // 미사일을 앞당겨 맞고 넘긴 필드만. 직접 해체해 깼다면 세지 않는다
   persist();
-  if (S.i === STAGES.length - 1) ending();
+  if (S.i === STAGES.length - 1) finale();
   else startStage(S.i + 1);
 }
 
@@ -896,7 +969,8 @@ function receiveSupplies() {
   persist();
 }
 
-function titleScreen() {
+// intro: 엔딩이 끝난 뒤. 제목이 폭발음과 함께 먼저 나타나고, 나머지가 하나씩 따라온다.
+function titleScreen(intro) {
   const info = save.runs > 0
     ? `출격 ${save.runs}회 · 최대 HP ${save.maxHp} · 브라보 ${save.magnifiers}${save.cleared ? ' · 정복 완료 ' + save.cleared + '회' : ''}`
     : '';
@@ -911,18 +985,23 @@ function titleScreen() {
       <button id="endBtn" style="font-size:12px;border-width:2px;color:#777;border-color:#777">엔딩 시나리오 보기</button>
     </div>
   `);
-  overlay.onclick = e => {
+  if (!intro) return ready();
+  const rest = [...overlay.children].slice(1);
+  rest.forEach(x => x.classList.add('late')); overlay.classList.add('intro'); overlay.onclick = null; SFX.impact();
+  rest.forEach((x, i) => setTimeout(() => x.classList.remove('late'), 2400 + i * 500));
+  setTimeout(() => { overlay.classList.remove('intro'); document.body.classList.remove('black'); ready(); }, 2400 + rest.length * 500);
+  function ready() { overlay.onclick = e => {
     if (e.target.id === 'resetBtn') {
       if (confirm('모든 기록(최대 체력, 보급품, 통계)을 지울까요?')) { save = freshSave(); persist(); titleScreen(); }
       return;
     }
     overlay.onclick = null; audio();
-    if (e.target.id === 'endBtn') return ending(SAMPLE);   // 테스트용
+    if (e.target.id === 'endBtn') return finale(SAMPLE);   // 테스트용
     SFX.clear();
     if (e.target.id === 'tutBtn') { hideOverlay(); startTutorial(); }
     else if (save.experienced === null) askExperience();
     else { hideOverlay(); startRun(); }
-  };
+  }; }
 }
 
 function askExperience() {
@@ -951,6 +1030,91 @@ function gameOver() {
     if (i < seq.length) { L.insertAdjacentHTML('beforeend', `<div>${seq[i++]}</div>`); SFX.blip(); setTimeout(next, 900); }
     else $('goBtns').innerHTML = `<button id="again">다시 출격</button>`, $('again').onclick = () => { hideOverlay(); startRun(); };
   })();
+}
+
+// ---------- 마지막 필드 뒤: 병사 장면 → 보고서 ----------
+function finale(sample) {
+  S.state = 'over'; stageToken++;
+  if (!sample) { save.cleared++; persist(); }
+  soldierScene(sample ? sample.stats : save.stats, () => ending(sample));
+}
+// 들판에서 지뢰 위치를 표시하는 병사의 시점. [화자, 대사, 이 대사부터의 바람 세기 0~1, 글자 효과: shake1~3 떨림, shout 외침]
+// 무전을 건 사람(radio)은 미사일이 병사에게 간다는 것을 처음부터 안다. 병사는 모른다.
+// 커지는 바람 소리가 실은 날아오는 미사일 소리였다. 병사의 대사에는 이름이 없다.
+function soldierScript(st) {
+  const L = [
+    ['radio', '들리나.', .1],
+    ['me', '들립니다.'],
+    ['radio', '열두 번째 줄, 일곱 번째 칸. 지뢰가 있다. 표시해.'],
+    ['me', '이동하겠습니다.', .18],
+    ['me', '......깃발 꽂았습니다. 다음 위치 말씀해 주십시오.', .26],
+    ['radio', '불은 켜져 있나.'],
+    ['me', '네, 들고 있습니다. 거기서도 보이십니까?', .34],
+    ['radio', '잘 보인다.'],
+    ['radio', '시간이 거의 다 됐네...', .38],   // 혼잣말이 무전에 새어 나온다
+    ['me', '시간..?'],
+    ['me', '아닙니다. 다음 위치 지시 부탁드립니다.'],
+    ['radio', '유도등 점멸해.', .42],   // 점멸은 '지금 쏴도 된다'는 신호다. 병사는 모르고 직접 보낸다
+    ['me', '알겠습니다. ......점멸했습니다. 다음은 어느 칸입니까?', .5],
+    ['radio', '......'],
+  ];
+  // 미사일이 한 발도 떨어지지 않은 기록이라면, 병사는 끝내 모른 채 돌아온다.
+  if (!st.bombed) return { lines: [...L,
+    ['me', '아직 표시 못 한 칸이 있습니까?', .58],
+    ['radio', '......다 치웠다. 발사는 취소됐다.', .4],
+    ['me', '......무슨 발사 말씀이십니까?', .3],
+    ['radio', '복귀해.', .2]] };
+  return { lines: [...L,
+    ['me', '아직 표시 못 한 칸이 많습니다. 지시 부탁드립니다.', .58],
+    ['radio', '......'],
+    ['me', '......대대장님?', .64],
+    ['me', '......바람 소리가 이상합니다.', .72, 'shake1'],
+    ['me', '위에 불빛이 있습니다. 점점 커지는 것 같습니다.', .82, 'shake2'],
+    ['me', '미사일입니다. 대피해야 합니다. 어디로 가야 합니까?', .92, 'shake3'],
+    ['me', '들리십니까? 어디로 가면 됩니까!', 1, 'shout']], cry: '들리십니까!' };
+}
+function soldierScene(st, done) {
+  const { lines, cry } = soldierScript(st);
+  Bgm.stop(); document.body.classList.add('black');
+  showOverlay('<div id="field"><div id="fieldWho"></div><div id="fieldText"></div></div>');
+  overlay.onclick = () => audio(); Wind.start(); Wind.set(.1);
+  const box = $('field'), textEl = $('fieldText');
+  let cur = null, pos = 0, timer = 0;
+  setTimeout(() => { overlay.onclick = advance; advance(); }, 2600);   // 바람 소리만 들리는 시간
+
+  function advance() {
+    audio();
+    if (cur && pos < cur[1].length) return finish();
+    cur = lines.shift(); pos = 0;
+    if (!cur) return cry ? die() : end();
+    if (cur[2]) Wind.set(cur[2]);
+    box.className = cur[0] + ' ' + (cur[3] || ''); $('fieldWho').textContent = cur[0] === 'radio' ? '무전' : ''; textEl.textContent = '';
+    if (cur[0] !== 'radio') return type();
+    if (cur[1] === '......') SFX.radioDead(); else SFX.radioOn();
+    timer = setTimeout(type, 220);
+  }
+  function type() {
+    const ch = cur[1][pos++]; textEl.textContent += ch;
+    if (ch.trim() && pos % 2 && cur[1] !== '......') tone(cur[0] === 'radio' ? 260 : cur[3] === 'shout' ? 420 : 300, .03, 'square', cur[3] === 'shout' ? .04 : .015);
+    if (pos >= cur[1].length) return finish();
+    timer = setTimeout(type, cur[3] === 'shout' ? 34 : '.,'.includes(ch) ? 140 : 42);
+  }
+  function finish() {
+    if (cur[0] === 'radio' && cur[1] !== '......') SFX.radioOff();
+    clearTimeout(timer); pos = cur[1].length; textEl.textContent = cur[1]; box.classList.add('wait');
+  }
+  // 대답 없는 무전에 대고 부르는 중에 미사일이 떨어진다. 폭발음이 터지는 순간 글자와 바람이 함께 사라지고, 폭발음도 곧 뚝 끊긴다
+  function die() {
+    overlay.onclick = null; box.className = 'me scream'; $('fieldWho').textContent = ''; textEl.textContent = '';
+    const step = 80, hit = cry.length * step + 420;   // 다 외친 글자가 떨리는 것을 잠깐 보여준다
+    [...cry].forEach((ch, i) => setTimeout(() => { textEl.textContent += ch; tone(520, .05, 'square', .07); }, i * step));
+    setTimeout(() => { textEl.textContent = ''; Wind.stop(); SFX.impact(); }, hit);
+    setTimeout(end, hit + 750);
+  }
+  function end() {
+    overlay.onclick = null; Wind.cut(); overlay.innerHTML = '';
+    setTimeout(() => { document.body.classList.remove('black'); done(); }, 3000);   // 아무 소리도 없는 검은 화면
+  }
 }
 
 // ---------- 엔딩: 보고서에 서명하는 대화 ----------
@@ -1067,15 +1231,18 @@ function endingScript(st, score) {
   line('clerk', '……서명은 맨 아래에 하시면 됩니다.');
   D.push({ options: [
     ['서명했다. 가져가.', [['clerk', '……첫 번째 들판부터 배정됐습니다.']], 'again'],
-    // 거부의 근거: 보고서에 빠진 칸이 있다. 거부의 결과: 미사일이 배정되지 않아 본대가 처음으로 멈춘다.
-    ['서명 못 해. 빠진 칸이 있어.', [
-      ['clerk', '어느 칸입니까?'],
-      ['me', '산 사람 적는 칸.', ['산 사람', '', 'blank']],
-      ['clerk', '……서명이 없으면 미사일이 배정되지 않습니다. 본대가 예정 시각에 출발하지 못합니다.'],
-      ['me', '그럼 기다려야지.'],
-      ['clerk', '칸은 만들었습니다. 몇 명으로 적습니까?'],
-      ['me', '이번에는 가서 세어 와.'],
-      ['hq', '본대가 멈췄다. 무슨 일인가.', null, 'silence'],
+    // 산 사람을 적겠다고 나서는 사람은 기록병이다. 대대장은 곤란해하면서도 잠시 시간을 내준다.
+    ['뭐 더 할 말이 있나?', [
+      ['clerk', '……산 사람도 적어야겠습니다. 잠시만 시간을 주십시오.', null, { text: .5 }],
+      ['me', '그런 칸은 없다고 했을 텐데.'],
+      ['clerk', '없으면 제가 긋겠습니다. 한 줄이면 됩니다.', ['산 사람', '', 'blank'], { music: .8, text: .3 }],
+      ['me', '무슨 수로 세려고.'],
+      ['clerk', `${VILLAGES[0]} 이장이 맡긴 주민 명부가 있습니다. 돌아가신 분을 지우면, 산 사람이 남습니다.`],
+      ['me', '곤란하군. 서명이 늦으면 미사일 배정이 늦고, 배정이 늦으면 본대가 서 있어야 해.'],
+      ['clerk', '압니다. 그래도 지금 안 적으면, 아무도 안 적습니다.', null, { music: .6, text: 0 }],
+      ['me', '……내줄 수 있는 시간은 잠시뿐이야. 본부가 다시 부를 때까지.'],
+      ['clerk', '네. 첫 장부터 세겠습니다.'],
+      ['hq', '서명이 안 올라왔다. 본대가 서 있다. 무슨 일인가.', null, 'silence'],
       ['me', '......사람을 세고 있습니다.'],
     ], 'title'],
   ] });
@@ -1083,9 +1250,7 @@ function endingScript(st, score) {
 }
 
 function ending(sample) {
-  S.state = 'over'; stageToken++;
-  if (!sample) { save.cleared++; persist(); }
-  Bgm.play();   // 하던 음악이 그대로 이어진다. 망가지는 시점은 대본의 신호가 정한다.
+  Bgm.play();   // 병사 장면에서 꺼졌던 평화로운 곡이 아무 일 없었다는 듯 다시 나온다. 망가지는 시점은 대본의 신호가 정한다.
   showOverlay(`
     <div id="report"><h2>작전 결과 보고</h2></div>
     <div class="box" id="talk"><div id="talkWho"></div><div id="talkText"></div></div>
@@ -1140,7 +1305,8 @@ function ending(sample) {
     if (cur.cue) apply(cur.cue);
     talk.className = 'box ' + cur.who;
     $('talkWho').textContent = SPEAKER[cur.who]; textEl.textContent = '';
-    type();
+    if (cur.who !== 'hq') return type();
+    SFX.radioOn(); timer = setTimeout(type, 220);
   }
   function type() {
     const ch = cur.text[pos++]; put(textEl, ch);
@@ -1151,6 +1317,7 @@ function ending(sample) {
   function finish() {
     clearTimeout(timer);
     while (pos < cur.text.length) put(textEl, cur.text[pos++]);
+    if (cur.who === 'hq') SFX.radioOff();
     talk.classList.add('wait');
     if (cur.row) addRow(cur.row);
     cur.row = null;
@@ -1178,10 +1345,14 @@ function ending(sample) {
       btns.appendChild(b);
     });
   }
+  // 검은 화면으로 천천히 저문 뒤에 넘어간다
   function leave() {
-    overlay.onclick = null; Bgm.stop();
-    clearTimeout(warpTimer); overlay.classList.remove('warp');
-    if (after === 'again' && !sample) { hideOverlay(); startRun(); } else titleScreen();
+    overlay.onclick = null; Bgm.stop(); clearTimeout(warpTimer);
+    document.body.classList.add('black'); overlay.classList.add('fadeout');
+    setTimeout(() => {
+      overlay.classList.remove('warp', 'fadeout'); overlay.innerHTML = '';
+      if (after === 'again' && !sample) { document.body.classList.remove('black'); hideOverlay(); startRun(); } else titleScreen(true);
+    }, 3200);
   }
   overlay.onclick = advance;
   advance();
@@ -1191,7 +1362,7 @@ function ending(sample) {
 sizeCanvas();
 S = { p: 0, angle: 0, state: 'idle', missiles: [], particles: [], flash: 0, cells: [], cols: 1, rows: 0 };
 requestAnimationFrame(frame);
-if (params.has('ending')) ending(SAMPLE);
+if (params.has('ending')) finale(SAMPLE);
 else titleScreen();
 </script>
 </body>
