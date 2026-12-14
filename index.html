@@ -141,7 +141,6 @@
     <div class="box" id="boardBox"><div id="board"></div></div>
   </div>
   <div id="tools">
-    <button id="flagBtn" title="우클릭으로도 깃발을 꽂을 수 있다">깃발</button>
     <button id="magBtn" class="hidden" title="켜고 칸을 누르면 지뢰가 있는지 알려준다">브라보</button>
   </div>
   <div class="box" id="dialog"><span id="dtext"></span></div>
@@ -396,7 +395,7 @@ function say(text, speed = 38) {
 let run = null;   // 한 번의 출격
 let S = null;     // 현재 필드
 let stageToken = 0;
-let flagMode = false, magMode = false;
+let magMode = false;
 
 function startRun() {
   save.runs++; persist(); Bgm.play();
@@ -416,7 +415,7 @@ function startStage(i) {
   for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++)
     S.cells.push({ r, c, mine: false, open: false, flag: false, defused: false, exploded: false, n: 0, scan: null });
   for (let k = 0; k < mines; k++) S.missiles.push({ a: k / mines * Math.PI * 2, alive: true });
-  flagMode = false; magMode = false;
+  magMode = false;
   $('stage').textContent = `FIELD ${i + 1}/10`;
   buildBoard(); updateTools();
   setTimeout(() => { if (tok === stageToken && S.state === 'intro') S.state = 'play'; }, 900);
@@ -703,8 +702,8 @@ const TUT_MINES = [[0, 4], [4, 0]];
 const TUT = {
   1: { hint: [2, 2], text: '지뢰가 묻힌 들판이다.\n반짝이는 칸을 눌러 열어보자.' },
   2: { next: true, text: '숫자는, 그 칸을 둘러싼 8칸 안에\n지뢰가 몇 개 묻혀 있는지 알려준다.' },
-  3: { hint: [0, 4], flagOnly: true, text: '오른쪽 위의 1을 보자. 그 옆에 닫힌 칸은 하나뿐이다.\n그러니 그 칸이 지뢰다. 우클릭(또는 깃발 버튼)으로 깃발을 꽂자.' },
-  4: { hint: [0, 3], text: '이제 깃발 옆의 숫자 칸을 눌러보자.\n깃발 수가 숫자와 맞으면, 지뢰가 해체된다.' },
+  3: { hint: [0, 4], flagOnly: true, text: '오른쪽 위의 1을 보자. 그 옆에 닫힌 칸은 하나뿐이다.\n그러니 그 칸이 지뢰다. 마우스 오른쪽 버튼으로 눌러(우클릭) 깃발을 꽂자.' },
+  4: { hint: [0, 3], text: '깃발을 꽂았다. 한 번 더 우클릭하면 뽑힌다.\n이제 깃발 옆의 숫자 칸을 그냥 눌러보자.\n깃발 수가 숫자와 맞으면, 지뢰가 해체된다.' },
   5: { text: '해체했다.\n왼쪽 아래에 남은 하나도 같은 방법으로 해체해보자.' },
   6: { next: true, text: '' },
 };
@@ -720,7 +719,7 @@ function startTutorial() {
     S.cells.push({ r, c, mine: false, open: false, flag: false, defused: false, exploded: false, n: 0, scan: null });
   TUT_MINES.forEach(([r, c]) => S.cells[idx(r, c)].mine = true);
   S.cells.forEach(c => c.n = neighbors(c).filter(x => x.mine).length);
-  flagMode = false; magMode = false;
+  magMode = false;
   $('stage').textContent = 'TUTORIAL';
   buildBoard(); updateTools();
   tutStep(1);
@@ -764,19 +763,17 @@ $('dialog').addEventListener('click', () => {
 });
 boardEl.addEventListener('click', e => {
   const d = e.target.closest('.cell'); if (!d) return;
-  handle(S.cells[+d.dataset.i], flagMode);
+  handle(S.cells[+d.dataset.i], false);
 });
-boardEl.addEventListener('contextmenu', e => {
+$('boardBox').addEventListener('contextmenu', e => {   // 칸을 살짝 빗나가도 브라우저 메뉴가 뜨지 않게
   e.preventDefault();
   const d = e.target.closest('.cell'); if (!d) return;
   handle(S.cells[+d.dataset.i], true);
 });
 
 // ---------- 도구 ----------
-$('flagBtn').onclick = () => { flagMode = !flagMode; if (flagMode) magMode = false; updateTools(); renderBoard(); };
-$('magBtn').onclick = () => { if (!S || S.mag <= 0) return; magMode = !magMode; if (magMode) flagMode = false; updateTools(); renderBoard(); };
+$('magBtn').onclick = () => { if (!S || S.mag <= 0) return; magMode = !magMode; updateTools(); renderBoard(); };
 function updateTools() {
-  $('flagBtn').classList.toggle('on', flagMode);
   const mb = $('magBtn');
   mb.classList.toggle('hidden', save.magnifiers <= 0);
   mb.classList.toggle('on', magMode);
