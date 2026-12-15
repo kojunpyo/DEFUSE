@@ -1033,7 +1033,8 @@ function drawButton(capH, live) {
   const now = performance.now(), blink = S.pull > 0 && Math.floor(now / 70) % 2;
   const glow = blink ? 1 : .5 + .5 * Math.sin(now / (320 - 220 * Math.min(1, S.p)));
   const top = y0 - capH;
-  [[17, .08], [14, .13], [11.5, .2]].forEach(([r, a]) => pxCylinder(u, r, r / 2, top + 1, top + 1, null, `rgba(255,255,255,${a * (.45 + .55 * glow) * (blink ? 2.2 : 1)})`));
+  // 튜토리얼의 버튼은 눌리지 않으므로 빛도 내지 않는다. 본 게임에서 처음 빛나는 것으로 '이번에는 다르다'는 것을 보여 준다
+  if (!S.tutorial) [[20, .1], [16.5, .17], [13.5, .26], [11, .36]].forEach(([r, a]) => pxCylinder(u, r, r / 2, top + 1, top + 1, null, `rgba(255,255,255,${Math.min(1, a * (.4 + .6 * glow) * (blink ? 2 : 1))})`));
   if (edge) pxCylinder(u, 11, 5.5, y0 - capH - 1, y0 + 3, edge);       // 테두리: 한 칸 큰 그림자
   pxCylinder(u, 10, 5, y0, y0 + 2, ['#666', '#4a4a4a', '#333'], '#8a8a8a');   // 받침
   pxCylinder(u, 7.5, 3.75, y0, y0, null, '#222');                      // 버튼이 들어가는 홈
