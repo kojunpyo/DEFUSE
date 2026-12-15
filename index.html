@@ -1319,7 +1319,7 @@ function soldierScript(last) {   // last: 이번 출격의 마지막 들판 기�
   return { lines: [...L,
     ['me', '아직 표시 못 한 칸이 많습니다. 지시 부탁드립니다.', .58],
     ['radio', '......'],
-    ['me', '......대대장님?', .64],
+    ['me', '......지휘관님?', .64],
     ['me', '......바람 소리가 이상합니다.', .72, 'shake1 hold'],
     ['me', '위에 불빛이 있습니다. 점점 커지는 것 같습니다.', .82, 'shake2 hold'],
     ['me', '미사일입니다. 대피해야 합니다. 어디로 가야 합니까?', .92, 'shake3 hold'],
@@ -1386,7 +1386,7 @@ function endingScript(st, score, log, last, kind) {   // last: 지난 보고서�
   const people = f => `공병 ${n(f.soldiers)}명. 주민 ${n(f.civilians)}명`;
   const { soldiers, civilians } = st;
 
-  // 대대장은 전부 알고 있다. 모르는 것은 이 일이 처음인 기록병과, 화면 앞의 플레이어다.
+  // 지휘관은 전부 알고 있다. 모르는 것은 이 일이 처음인 기록병과, 화면 앞의 플레이어다.
   // 1. 무전
   line('hq', '들리나. 열 번째 들판까지 길이 열렸다.');
   line('hq', '본대는 한 번도 멈추지 않았다. 전부 예정 시각 그대로다.');
@@ -1395,7 +1395,7 @@ function endingScript(st, score, log, last, kind) {   // last: 지난 보고서�
   line('hq', '보고서 올리고 쉬어라.');
 
   // 2. 취소된 미사일
-  line('clerk', '대대장님, 작전 결과 보고서입니다. 제가 이 일은 처음이라, 맞게 적었는지 확인 부탁드립니다.', 'open');
+  line('clerk', '지휘관님, 작전 결과 보고서입니다. 제가 이 일은 처음이라, 맞게 적었는지 확인 부탁드립니다.', 'open');
   line('me', '읽어 봐.');
   line('clerk', `이번에 걷어낸 지뢰, ${n(score)}개.`, ['이번에 걷어낸 지뢰', `${n(score)}개`]);
   line('clerk', `취소된 미사일, ${n(score)}발.`, ['취소된 미사일', `${n(score)}발`]);
