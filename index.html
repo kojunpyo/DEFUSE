@@ -164,6 +164,9 @@
   @keyframes blink { 50% { opacity: 0; } }
   #musicBtn { position: fixed; right: 10px; bottom: 10px; z-index: 11; font-size: 12px; padding: 4px 8px; border-width: 2px; color: var(--dim); border-color: #444; background: #000; }
   #musicBtn.hint { color: var(--yellow); border-color: var(--yellow); animation: hintb .7s steps(2) infinite; }
+  #homeBtn { position: fixed; left: 10px; bottom: 10px; z-index: 11; font-size: 12px; padding: 4px 8px; border-width: 2px; color: var(--dim); border-color: #444; background: #000; }
+  #homeBtn:hover { color: var(--yellow); border-color: var(--yellow); }
+  #overlay.show ~ #homeBtn, body.black #homeBtn { display: none; }   /* 화면이 덮여 있을 때는 숨긴다. 게임 오버 화면에는 따로 버튼이 있다 */
   #musicBtn:hover { color: var(--yellow); border-color: var(--yellow); }
   #whiteflash { position: fixed; inset: 0; background: #fff; pointer-events: none; opacity: 0; z-index: 5; }
   #whiteflash.go { animation: wf .6s steps(4) 1; }
@@ -189,6 +192,7 @@
 <div id="whiteflash"></div>
 <div id="overlay"></div>
 <button id="musicBtn"></button>
+<button id="homeBtn">타이틀로</button>
 
 <script>
 /* =====================================================================
@@ -931,7 +935,7 @@ $('dialog').addEventListener('click', () => {
   if (rest.length) startTutorial(rest); else startRun();
 });
 document.addEventListener('keydown', e => {   // 튜토리얼의 '다음' 대사도 키로 넘긴다
-  if (!S || !S.tutorial || !$('dialog').classList.contains('more') || !isNext(e)) return;
+  if (!S || !S.tutorial || S.state !== 'play' || !$('dialog').classList.contains('more') || !isNext(e)) return;   // '타이틀로'를 묻는 중에는 넘기지 않는다
   e.preventDefault(); $('dialog').click();
 });
 // 출격하기 전에, 브라보를 처음 받았다면 사용법부터 알려 준다
@@ -1025,7 +1029,7 @@ function pxCylinder(u, rx, ry, top, bot, side, face) {
 function drawButton(capH, live) {
   const u = Math.max(2, Math.round(W / 120)), y0 = 2;   // y0: 받침 윗면 높이(칸). 그림 전체가 가운데에 오게 조금 내린다
   const edge = S.p > .7 && S.state === 'play' && Math.floor(performance.now() / 120) % 2 ? '#ff2b2b' : live && S.hover && !S.pull ? '#ffe600' : null;
-  // 하얀 불: 버튼은 늘 은은하게 빛난다. 미사일이 가까워질수록 빨리 숨 쉬고, 누르는 동안은 번쩍번쩍 점멸한다
+  // 하얀 불: 버튼 주위가 늘 밝아졌다 어두워진다. 엔딩에서 '하얀 불'이라는 말을 들으면 이 빛이 떠오르게 한다. 미사일이 가까워질수록 빨리 숨 쉬고, 누르는 동안은 번쩍번쩍 점멸한다
   const now = performance.now(), blink = S.pull > 0 && Math.floor(now / 70) % 2;
   const glow = blink ? 1 : .5 + .5 * Math.sin(now / (320 - 220 * Math.min(1, S.p)));
   const top = y0 - capH;
@@ -1034,11 +1038,6 @@ function drawButton(capH, live) {
   pxCylinder(u, 10, 5, y0, y0 + 2, ['#666', '#4a4a4a', '#333'], '#8a8a8a');   // 받침
   pxCylinder(u, 7.5, 3.75, y0, y0, null, '#222');                      // 버튼이 들어가는 홈
   pxCylinder(u, 6.5, 3.25, y0 - capH, y0, ['#ddd', '#b4b4b4', '#888'], '#fff');   // 버튼
-  // 윗면에 반짝이는 십자 빛. 숨 쉬는 박자에 맞춰 커졌다 작아진다
-  const arm = blink ? 3 : glow > .66 ? 2 : glow > .33 ? 1 : 0, sx = -6 * u, sy = (top - 3) * u;   // 버튼 왼쪽 위 가장자리에 걸친 빛
-  if (arm) {
-    px(sx - arm * u, sy, (arm * 2 + 1) * u, u, '#fff'); px(sx, sy - arm * u, u, (arm * 2 + 1) * u, '#fff');
-  }
 }
 function px(x, y, w, h, color) { ctx.fillStyle = color; ctx.fillRect(Math.round(x), Math.round(y), w, h); }
 
@@ -1168,6 +1167,28 @@ function titleScreen(intro, quiet) {   // quiet: 희생 없이 끝난 결말 뒤
   }
 }
 
+// 출격이나 튜토리얼을 그만두고 시작 화면으로 간다. 진행 중이던 필드는 없던 일이 된다 (받은 보급품과 기록은 그대로)
+function toTitle() {
+  stageToken++; magMode = false; document.onkeydown = null;
+  Bgm.stop(); SFX.clear();
+  app.classList.remove('tutorial'); $('dialog').classList.remove('more'); $('hpwrap').classList.remove('show');
+  S = { p: 0, angle: 0, state: 'idle', missiles: [], particles: [], flash: 0, cells: [], cols: 1, rows: 0 };
+  titleScreen();
+}
+// 게임 도중 왼쪽 아래의 '타이틀로': 묻는 동안은 미사일이 멈춘다
+$('homeBtn').onclick = () => {
+  if (!S || S.state !== 'play') return;   // 폭격이나 정복 장면 중에는 받지 않는다
+  audio(); S.state = 'pause';
+  showOverlay(`
+    <div style="font-size:22px">타이틀로 돌아가시겠습니까?</div>
+    <div class="row"><button id="homeYes">예</button><button id="homeNo">아니오</button></div>`);
+  overlay.onclick = null;
+  const no = e => { e?.stopPropagation?.(); document.onkeydown = null; hideOverlay(); S.state = 'play'; };
+  $('homeYes').onclick = e => { e.stopPropagation(); toTitle(); };
+  $('homeNo').onclick = no;
+  document.onkeydown = e => { if (e.key === 'Escape') no(e); };
+};
+
 // 한 번 전멸한 뒤로는 시작 화면의 버튼에서 튜토리얼을 골라서 다시 볼 수 있다
 function chooseTutorial() {
   showOverlay(`
@@ -1234,7 +1255,7 @@ function gameOver() {
   seq.push(`최대 HP ${save.maxHp} · 브라보 ${save.magnifiers}`);
   let i = 0;
   (function next() {
-    if (i >= seq.length) { $('goBtns').innerHTML = `<button id="again">다시 출격</button>`; $('again').onclick = () => { hideOverlay(); sortie(); }; return; }
+    if (i >= seq.length) { $('goBtns').innerHTML = `<button id="again">다시 출격</button><button id="toTitle">타이틀로</button>`; $('again').onclick = () => { hideOverlay(); sortie(); }; $('toTitle').onclick = e => { e.stopPropagation(); toTitle(); }; return; }
     L.insertAdjacentHTML('beforeend', `<div>${seq[i++]}</div>`); SFX.blip();
     const gauge = L.lastElementChild.querySelector('.gauge');
     setTimeout(next, 900 + (gauge ? fillGauge(gauge, cleared) : 0));
