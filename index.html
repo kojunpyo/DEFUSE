@@ -212,7 +212,7 @@ const VILLAGES = ['송당리', '선흘리', '가시리'];
 // ---------- 저장 ----------
 const SAVE_KEY = 'defuse-save-v1';
 function freshSave() {
-  return { maxHp: 2, magnifiers: 0, runs: 0, cleared: 0, overs: 0, seen: { basic: false, bravo: false }, endings: [],   // seen: 이미 본 튜토리얼, endings: 이미 본 엔딩 번호
+  return { maxHp: 2, magnifiers: 0, runs: 0, cleared: 0, overs: 0, seen: { basic: false, bravo: false }, endings: [], hpSeen: false,   // seen: 이미 본 튜토리얼, endings: 이미 본 엔딩 번호, hpSeen: HP바가 한 번이라도 드러났는지
     stats: { defused: 0, exploded: 0, hpLost: 0, bombed: 0, idleFields: 0, fields: 0, potions: 0, mags: 0, hurriedFields: 0, stepped: 0, scans: 0, scanMines: 0,
       soldiers: 0, civilians: 0, conscripts: 0 } };   // scans: 브라보를 쓴 횟수(칸에 들어간 가족), scanMines: 그중 지뢰가 있던 칸 / 돌아오지 못한 공병, 죽은 주민, 끌려온 보충병의 인원
 }
@@ -221,6 +221,7 @@ try { const raw = localStorage.getItem(SAVE_KEY); if (raw) { const old = JSON.pa
   // 인원을 따로 적지 않던 예전 기록은 횟수만큼 인원을 한 번 정해서 채운다
   const st = save.stats, was = old.stats || {};
   if (!old.seen) { save.seen = { basic: old.experienced != null || st.fields > 0, bravo: false }; save.overs = st.potions; delete save.experienced; persist(); }
+  if (old.hpSeen === undefined && st.hpLost + save.overs + save.cleared > 0) { save.hpSeen = true; persist(); }   // 예전 기록: 체력을 잃은 적이 있으면 이미 본 것
   if (was.soldiers === undefined) { st.soldiers = headcount(SQUAD, st.hpLost); st.civilians = headcount(CROWD, st.bombed); st.conscripts = headcount(SQUAD, st.potions); persist(); }
 } } catch (e) {}
 // 엔딩 검토용 예시 기록 (주소의 ?ending). 의도적으로 넘긴 필드가 있는 플레이다.
@@ -502,6 +503,8 @@ function startRun() {
   save.runs++; persist(); Bgm.play();
   run = { hp: save.maxHp, score: 0, hpShown: false, stage: 0, log: [] };   // log: 이번 출격의 들판별 기록. 엔딩에서 다시 읽는다
   $('hpwrap').classList.remove('show'); app.classList.remove('tutorial');
+  // 처음에는 체력을 숨긴다. 한 번 드러난 뒤로는 출격할 때부터 보여서, 몇 번까지 맞아도 되는지 셈하게 된다
+  if (save.hpSeen) showHp(run.hp);
   updateScore();
   startStage(0);
 }
@@ -738,6 +741,7 @@ function showHp(from) {
   const pct = v => (Math.max(0, v) / max * 100) + '%';
   if (!run.hpShown) {
     run.hpShown = true;
+    if (!save.hpSeen) { save.hpSeen = true; persist(); }
     // 처음 드러날 때는 '가득 찬' 상태로 나타났다가 줄어든다.
     $('hpfill').style.transition = 'none'; $('hpghost').style.transition = 'none';
     $('hpfill').style.width = pct(from); $('hpghost').style.width = pct(from);
@@ -1156,7 +1160,7 @@ function gameOver() {
 const ENDINGS = ['책임', '무책임', '실험체', '실수', '시도'];
 function endingOf(log) {
   const bravo = log.some(f => f.scans), early = log.some(f => f.early), hit = log.some(f => f.hit), step = log.some(f => f.stepped);
-  if (bravo && early) return 1;           // 가족을 칸에 들여보내 놓고, 미사일도 앞당겨 불렀다
+  if (early) return 1;                    // 시간이 남았는데 미사일을 앞당겨 불렀다
   if (bravo && !hit) return 2;            // 미사일은 막았지만, 가족을 칸에 들여보냈다
   if (!bravo && !hit) return step ? 3 : 0;   // 3: 미사일은 막았지만, 잘못 짚은 칸에서 분대를 잃었다
   return 4;                               // 그 밖에: 미사일이 떨어졌다
@@ -1440,12 +1444,17 @@ function endingScript(st, score, log, last, kind) {   // last: 지난 보고서�
     ['me', '......잘 보인다.'],
   ];
   const plea = {
-    // 1. 무책임: 가족을 칸에 들여보내 지뢰 자리를 알아 놓고, 그 들판에 미사일을 앞당겨 불렀다
+    // 1. 무책임: 시간이 남아 있었는데 유도등으로 미사일을 앞당겨 불렀다. 브라보까지 썼다면 가족들이 들어간 일도 헛것이 된다
     1: [
-      ['clerk', '……다음 들판에서는, 유도등을 점멸하지 말아 주실 수 없습니까?'],
+      ['clerk', '……다음 들판에서는, 유도등을 점멸하지 말아 주실 수 없습니까?', null, { text: 0 }],
       ['me', '시간 안에 못 끝낼 들판이었어.'],
-      ['clerk', '가족들을 칸에 들여보내서 지뢰 자리까지 확인하셨습니다. 그런데 미사일은 앞당겨 부르셨습니다.', null, { text: 0 }],
-      ['clerk', '……그분들은, 무엇 때문에 들어간 겁니까?'],
+      ...(log.some(f => f.scans) ? [
+        ['clerk', '가족들을 칸에 들여보내서 지뢰 자리까지 확인하셨습니다. 그런데 미사일은 앞당겨 부르셨습니다.'],
+        ['clerk', '……그분들은, 무엇 때문에 들어간 겁니까?'],
+      ] : [
+        ['clerk', '시간은 남아 있었습니다. 그 사이에 걷어낼 수 있는 지뢰도 있었습니다.'],
+        ['clerk', '……왜 기다리지 않으셨습니까?'],
+      ]),
       ['me', '......'],
     ],
     // 2. 실험체: 미사일은 한 발도 안 떨어졌다. 대신 지뢰 자리를 사람으로 확인했다
