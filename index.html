@@ -329,7 +329,7 @@ const CHORD_NOTES = { C: ['C3', 'G3', 'C4', 'E4'], Am: ['A2', 'E3', 'A3', 'C4'],
 const Bgm = {
   on: (() => { try { return localStorage.getItem('defuse-music') !== 'off'; } catch (e) { return true; } })(),
   want: false, buf: null, baking: false, fx: null, gain: null, mood: 0,
-  play() { this.want = true; this.update(); },
+  play() { TitleMusic.stop(); this.want = true; this.update(); },
   stop(fade = .6) { this.want = false; this.mood = 0; this.update(fade); },
   toggle() {
     this.on = !this.on;
@@ -421,8 +421,9 @@ const Bgm = {
     }
     return b;
   },
-  async render(sad) {
-    const RATE = 22050, TAIL = 2, step = 30 / BGM_BPM;
+  // tempo: 빠르기 배율, drums: 가벼운 드럼을 얹는다 (시작 화면의 곡)
+  async render(sad, tempo = 1, drums = false) {
+    const RATE = 22050, TAIL = 2, step = 30 / (BGM_BPM * tempo);
     const lead = BGM_LEAD.trim().split(/\s+/), chords = BGM_CHORDS.split(/\s+/), len = lead.length * step;
     const ac = new OfflineAudioContext(1, Math.ceil((len + TAIL) * RATE), RATE);
     const echo = ac.createDelay(2), wet = ac.createGain(), tap = ac.createBiquadFilter();
@@ -431,6 +432,23 @@ const Bgm = {
     const N = 24, im = new Float32Array(N), re = new Float32Array(N);   // 25% 펄스파
     for (let k = 1; k < N; k++) { im[k] = 2 * (1 - Math.cos(k * Math.PI / 2)) / (k * Math.PI); re[k] = 2 * Math.sin(k * Math.PI / 2) / (k * Math.PI); }
     const pulse = ac.createPeriodicWave(re, im);
+    const white = ac.createBuffer(1, RATE, RATE); white.getChannelData(0).forEach((_, i, d) => { d[i] = Math.random() * 2 - 1; });
+    const hit = (at, dur, vol, type, hz) => {   // 잡음 한 번 툭
+      if (at >= len + TAIL) return;
+      const x = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+      x.buffer = white; f.type = type; f.frequency.value = hz;
+      g.gain.setValueAtTime(vol, at); g.gain.exponentialRampToValueAtTime(.001, at + dur);
+      x.connect(f).connect(g).connect(ac.destination); x.start(at); x.stop(at + dur + .01);
+    };
+    const kick = at => {
+      if (at >= len + TAIL) return;
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.frequency.setValueAtTime(140, at); o.frequency.exponentialRampToValueAtTime(42, at + .12);
+      g.gain.setValueAtTime(.55, at); g.gain.exponentialRampToValueAtTime(.001, at + .2);
+      o.connect(g).connect(ac.destination); o.start(at); o.stop(at + .21);
+    };
+    const snare = (at, vol) => hit(at, .12, vol, 'highpass', 1400);
+    const hat = (at, vol) => hit(at, .03, vol, 'highpass', 7000);
     // sad: 미, 라, 시를 반음 내려 같은 곡을 단조로 만든다
     const hz = name => 440 * Math.pow(2, ('C D EF G A B'.indexOf(name[0]) - 9 - (sad && 'EAB'.includes(name[0]) ? 1 : 0)) / 12 + (+name[1] - 4));
     const note = (name, at, dur, vol, wave, send) => {
@@ -454,12 +472,101 @@ const Bgm = {
         note(v[0], at, step * 3.8, .5, 'triangle');
         [1, 2, 3, 2].forEach((k, j) => note(v[k], at + j * step, step * .9, .11, 'square'));
       });
+      if (drums) for (let i = 0; i < lead.length; i++) {   // 한 마디 = 8분음표 8개: 1·3박 킥, 2·4박 스네어, 8분음표마다 하이햇
+        const at = t0 + i * step, b = i % 8;
+        if (b === 0 || b === 4 || (b === 5 && i % 32 === 29)) kick(at);
+        if (b === 2 || b === 6) snare(at, i % 32 === 30 ? .16 : .11);
+        hat(at, b % 2 ? .035 : .06);
+      }
     }
     return { audio: await ac.startRendering(), from: TAIL, to: TAIL + len };
   },
 };
-document.addEventListener('visibilitychange', () => Bgm.update());
-$('musicBtn').onclick = () => Bgm.toggle();
+const TITLE_CUT_BARS = 6;   // 엔딩 직후 시작 화면의 곡이 끊기기까지의 마디 수
+// 시작 화면의 곡: 같은 곡을 1.5배 빠르게, 가벼운 드럼을 얹어서. 출격하기 전에 이 곡으로 음량을 맞추게 된다
+const TitleMusic = {
+  buf: null, baking: null, src: null, gain: null, want: false,
+  bake() { return this.baking ||= Bgm.render(false, 1.5, true).then(r => { this.buf = r; }).catch(e => console.warn('시작 화면 곡을 만들지 못했다', e)); },
+  // broken: 엔딩(0 말고)을 본 직후의 시작 화면. 잡음이 점점 짙어지다가 몇 마디 만에 툭 끊긴다
+  async play(broken = false) {
+    this.want = true; await this.bake();
+    const ac = audio(); if (!ac || !this.buf || !this.want || this.src) return this.update();
+    const G = v => { const g = ac.createGain(); g.gain.value = v; return g; };
+    const x = this.src = ac.createBufferSource(), g = this.gain = G(0), cut = G(1);
+    x.buffer = this.buf.audio; x.loop = true; x.loopStart = this.buf.from; x.loopEnd = this.buf.to;
+    cut.connect(g).connect(ac.out);
+    const t = ac.currentTime + .02, parts = [x];
+    let stopAt = 0;
+    if (!broken) x.connect(cut);
+    else {
+      const bar = 8 * 30 / (BGM_BPM * 1.5), end = t + bar * TITLE_CUT_BARS;
+      const ramp = (param, from, to) => { param.setValueAtTime(from, t); param.linearRampToValueAtTime(to, end); };
+      const dry = G(1), crush = G(0), hiss = ac.createBufferSource(), noise = G(0), wow = ac.createOscillator(), wowG = G(0);
+      const shape = ac.createWaveShaper(), mud = ac.createBiquadFilter();
+      shape.curve = Float32Array.from({ length: 1025 }, (_, i) => Math.round(Math.tanh((i / 512 - 1) * 3) * 4) / 4);
+      mud.type = 'lowpass'; mud.frequency.value = 1500;
+      x.connect(dry).connect(cut); x.connect(shape).connect(mud).connect(crush).connect(cut);
+      hiss.buffer = Bgm.hiss(); hiss.loop = true; hiss.connect(noise).connect(cut);
+      wow.frequency.value = .5; wow.connect(wowG).connect(x.playbackRate);
+      ramp(dry.gain, .8, .3); ramp(crush.gain, .15, .6); ramp(noise.gain, .3, 1); ramp(wowG.gain, .004, .02);
+      // 끊기기 직전에 두어 번 더듬다가, 마디가 바뀌는 자리에서 멎는다
+      let at = end - bar * .5; const gaps = [];
+      for (let k = 0; k < 3; k++) { cut.gain.setValueAtTime(0, at); const from = at; at += .06 + Math.random() * .1; cut.gain.setValueAtTime(1, at); gaps.push([from, at]); at += .1 + Math.random() * .15; }
+      cut.gain.setValueAtTime(0, end);
+      parts.push(hiss, wow); stopAt = end + .05;
+      this.glitchTitle(x, t, end, gaps);
+    }
+    parts.forEach(n => { n.start(t, n === x ? this.buf.from : 0); if (stopAt) n.stop(stopAt); });
+    x.onended = () => { if (this.src === x) this.src = null; };   // 끊긴 곡은 다음에 새로 튼다
+    this.parts = parts;
+    this.update();
+  },
+  // 망가진 곡에 맞춰 제목도 지직거린다: 잡음이 짙어질수록 색이 번지고 흔들리며 글자가 숫자로 튀고,
+  // 소리가 더듬을 때 함께 사라졌다가, 곡이 멎는 순간 제목도 멀쩡하게 멈춘다
+  glitchTitle(src, t, end, gaps) {
+    const big = overlay.querySelector('.big'); if (!big) return;
+    const word = big.textContent, els = [big, big.nextElementSibling].filter(Boolean);
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let swapUntil = 0;
+    const reset = () => { big.textContent = word; els.forEach(e => { e.style.visibility = e.style.transform = e.style.textShadow = ''; }); };
+    const tick = () => {
+      if (!big.isConnected || !AC) return reset();
+      if (AC.currentTime >= end) { reset(); return stillTitle(); }
+      if (this.src !== src) return reset();
+      const now = AC.currentTime, q = Math.max(0, Math.min(1, (now - t) / (end - t)));
+      const off = gaps.some(([a, b]) => now >= a && now < b);
+      const d = (.25 + .75 * q) * (.6 + Math.random() * .8);
+      const x = !calm && Math.random() < .05 + .35 * q ? Math.round((Math.random() * 2 - 1) * (2 + 8 * q)) : 0;
+      els.forEach(e => {
+        e.style.visibility = off ? 'hidden' : '';
+        e.style.textShadow = `${(4 * d).toFixed(1)}px 0 rgba(255, 43, 43, .7), ${(-4 * d).toFixed(1)}px 0 rgba(119, 255, 255, .45)`;
+        e.style.transform = x ? `translateX(${x}px)` : '';
+      });
+      if (!calm && now > swapUntil) {
+        big.textContent = word;
+        if (Math.random() < .01 + .06 * q) {
+          const i = Math.floor(Math.random() * word.length);
+          big.textContent = word.slice(0, i) + Math.floor(Math.random() * 10) + word.slice(i + 1);
+          swapUntil = now + .06 + Math.random() * .1;
+        }
+      }
+      requestAnimationFrame(tick);
+    };
+    tick();
+  },
+  stop() {
+    this.want = false; if (!this.src) return;
+    this.update(.25); this.parts.forEach(n => { try { n.stop(AC.currentTime + 2); } catch (e) {} }); this.src = null;
+  },
+  update(fade = .15) {
+    if (!this.gain) return;
+    this.gain.gain.cancelScheduledValues(AC.currentTime);
+    this.gain.gain.setTargetAtTime(this.want && Bgm.on && !document.hidden ? BGM_VOL : 0, AC.currentTime, fade);
+  },
+};
+TitleMusic.bake();   // 안내 화면을 보는 동안 미리 구워 둔다
+document.addEventListener('visibilitychange', () => { Bgm.update(); TitleMusic.update(); });
+$('musicBtn').onclick = () => { Bgm.toggle(); TitleMusic.update(); };
 Bgm.update();
 
 // ---------- 바람 소리: 병사 장면의 유일한 배경음 ----------
@@ -1141,6 +1248,11 @@ function soundNotice() {
   }, 1200);
 }
 
+// 정적인 시작 화면: 'PRESS ANY KEY TO START'도 깜빡이지 않고 회색으로 멈춰 있다
+function stillTitle() {
+  const press = overlay.querySelector('.big + div');
+  if (press) { press.classList.remove('blink'); press.style.color = 'var(--dim)'; }
+}
 // intro: 엔딩이 끝난 뒤. 제목이 폭발음과 함께 먼저 나타나고, 나머지가 하나씩 따라온다.
 function titleScreen(intro, quiet) {   // quiet: 희생 없이 끝난 결말 뒤에는 폭발음 없이 제목이 나타난다
   showOverlay(`
@@ -1155,6 +1267,12 @@ function titleScreen(intro, quiet) {   // quiet: 희생 없이 끝난 결말 뒤
   setTimeout(() => { overlay.classList.remove('intro'); document.body.classList.remove('black'); ready(); }, 2400 + rest.length * 500);
   // 조작 설명은 적지 않는다. 글로 먼저 읽으면 오히려 헷갈려서, 튜토리얼에서 직접 해 보게 한다
   function ready() {
+    // 보고서를 본 뒤로는, 엔딩 0(책임)을 보기 전까지 시작 화면에 음악이 없다.
+    // 엔딩을 본 직후에만 경쾌한 곡이 잡음과 함께 지직거리다 끊기고, 그 밖에는 처음부터 정적이다
+    const haunted = save.endings.length > 0 && !save.endings.includes(0);
+    if (!haunted) TitleMusic.play();
+    else if (intro) TitleMusic.play(true);
+    else { TitleMusic.stop(); stillTitle(); }
     document.onkeydown = e => { if (!e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) start({ target: overlay }); };
     overlay.onclick = start;
   }
