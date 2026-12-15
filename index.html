@@ -159,6 +159,8 @@
   .elist .locked { color: #555; border-color: #555; }
   #overlay.fadein > * { animation: fadein 2s linear; }
   @keyframes fadein { from { opacity: 0; } }
+  body.mute, body.mute * { cursor: default !important; }
+  body.mute button { pointer-events: none; }
   .row { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
   .blink { animation: blink 1s steps(2) infinite; }
   @keyframes blink { 50% { opacity: 0; } }
@@ -528,7 +530,8 @@ const TitleMusic = {
     const word = big.textContent, els = [big, big.nextElementSibling].filter(Boolean);
     const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
     let swapUntil = 0;
-    const reset = () => { big.textContent = word; els.forEach(e => { e.style.visibility = e.style.transform = e.style.textShadow = ''; }); };
+    document.body.classList.add('mute');   // 지직거리는 동안은 클릭도 키도 받지 않는다 (음악 버튼 포함)
+    const reset = () => { document.body.classList.remove('mute'); big.textContent = word; els.forEach(e => { e.style.visibility = e.style.transform = e.style.textShadow = ''; }); };
     const tick = () => {
       if (!big.isConnected || !AC) return reset();
       if (AC.currentTime >= end) { reset(); return stillTitle(); }
@@ -1216,6 +1219,10 @@ function draw(dt) {
 }
 
 // ---------- 화면들 ----------
+// body.mute인 동안은 어떤 클릭과 키도 화면에 닿지 않는다
+['click', 'pointerdown', 'mousedown', 'keydown'].forEach(type => window.addEventListener(type, e => {
+  if (document.body.classList.contains('mute')) { e.stopImmediatePropagation(); if (type !== 'keydown') e.preventDefault(); }   // 새로고침 같은 브라우저 단축키는 막지 않는다
+}, true));
 function showOverlay(html) { overlay.innerHTML = html; overlay.classList.add('show'); overlay.scrollTop = 0; }
 function hideOverlay() { overlay.classList.remove('show'); overlay.innerHTML = ''; }
 
