@@ -1397,6 +1397,11 @@ function endingScript(st, score, log, last) {   // last: 지난 보고서의 숫
   if (total) {
     line('clerk', `합치면…… ${n(total)}명입니다. 이게 맞습니까?`, ['합계', `${n(total)}명`, 'lost sum'], { music: 1, text: 1 });
     line('me', '맞아.');
+    // 희생이 브라보로 확인한 칸에서만 나왔다면, 닿지 못한 0명이 바로 눈앞에 있었다는 것만 알려 준다
+    if (!soldiers && !civilians) {
+      line('clerk', '……브라보로 확인한 칸만 아니었으면, 합계는 0명이었습니다.', null, { music: .6, text: 0 });
+      line('me', '......');
+    }
     line('clerk', '……네. 그대로 올리겠습니다.');
   } else {
     line('clerk', '합치면 0명입니다. 제가 잘못 적은 겁니까?', ['합계', '0명', 'sum'], { text: 0 });
