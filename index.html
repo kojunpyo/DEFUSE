@@ -38,6 +38,7 @@
   .hpghost { background: var(--red); transition: width 1.4s steps(14) .35s; }
   .hpfill { background: var(--fg); transition: width .12s steps(2); }
   #score { font-size: 44px; letter-spacing: 4px; text-align: center; line-height: 1; }
+  #score.low { color: var(--red); animation: blink .5s steps(2) infinite; }   /* 10초 이하 */
   #stage { text-align: right; font-size: 14px; color: var(--dim); }
 
   /* ---------- play area ---------- */
@@ -162,6 +163,7 @@
   .blink { animation: blink 1s steps(2) infinite; }
   @keyframes blink { 50% { opacity: 0; } }
   #musicBtn { position: fixed; right: 10px; bottom: 10px; z-index: 11; font-size: 12px; padding: 4px 8px; border-width: 2px; color: var(--dim); border-color: #444; background: #000; }
+  #musicBtn.hint { color: var(--yellow); border-color: var(--yellow); animation: hintb .7s steps(2) infinite; }
   #musicBtn:hover { color: var(--yellow); border-color: var(--yellow); }
   #whiteflash { position: fixed; inset: 0; background: #fff; pointer-events: none; opacity: 0; z-index: 5; }
   #whiteflash.go { animation: wf .6s steps(4) 1; }
@@ -172,7 +174,7 @@
 <div id="app">
   <div id="top">
     <div id="hpwrap"><span>HP</span><div class="hpbar" id="hpbar"><div class="hpghost" id="hpghost"></div><div class="hpfill" id="hpfill"></div></div><span id="hptext"></span></div>
-    <div id="score">00</div>
+    <div id="score"></div>
     <div id="stage"></div>
   </div>
   <div id="main">
@@ -260,6 +262,17 @@ function noise(dur = .5, vol = .4, cutoff = 1200) {
   g.gain.setValueAtTime(vol, t);
   s.buffer = buf; s.connect(f).connect(g).connect(ac.out); s.start(t);
 }
+// 짧은 바람 소리: 잡음이 높은 음역으로 휩쓸려 올라갔다가 가라앉는다
+function whoosh(dur = .6, vol = .3) {
+  const ac = audio(); if (!ac) return;
+  const len = Math.floor(ac.sampleRate * dur), buf = ac.createBuffer(1, len, ac.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.sin(Math.PI * i / len);
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain(), t = ac.currentTime;
+  f.type = 'bandpass'; f.Q.value = 1.4;
+  f.frequency.setValueAtTime(350, t); f.frequency.exponentialRampToValueAtTime(1800, t + dur * .45); f.frequency.exponentialRampToValueAtTime(260, t + dur);
+  g.gain.setValueAtTime(vol, t);
+  s.buffer = buf; s.connect(f).connect(g).connect(ac.out); s.start(t);
+}
 // 무전기 잡음: 지지직. 좁은 음역의 잡음이 불규칙하게 끊긴다
 function crackle(dur, vol) {
   const ac = audio(); if (!ac) return;
@@ -287,7 +300,7 @@ const SFX = {
   impact: () => { noise(1.6, .9, 2500); tone(70, 1.2, 'sawtooth', .15, -40); },
   clear: () => [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => tone(f, .1, 'square', .04), i * 90)),
   hurt: () => { tone(220, .12, 'square', .06, -100); },
-  hurry: () => { tone(95, .1, 'square', .07, -35); },
+  hurry: () => { tone(1200, .025, 'square', .04); whoosh(); },   // 버튼 딸깍 + 미사일이 끌려오는 바람 소리
 };
 
 // ---------- DOM ----------
@@ -480,13 +493,21 @@ const Wind = {
 };
 
 // ---------- 대사창 (타자기) ----------
+// 대사는 클릭 말고도 Z, 엔터, 스페이스로 넘긴다. 한글 입력 상태에서도 Z가 먹도록 키 이름이 아니라 키 위치(code)로 본다.
+// 꾹 누르고 있을 때 저절로 반복되는 입력(repeat)은 받지 않는다.
+const isNext = e => !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey && (e.code === 'KeyZ' || e.key === 'Enter' || e.key === ' ');
+// 연타 제한: 한 줄이 다 나온 뒤 이만큼(ms)은 다음으로 넘기는 입력을 받지 않는다. 연타해도 한 줄씩은 눈에 걸리게 한다.
+const READ_LOCK = 350;
+function nextKeys(fn) { document.onkeydown = e => { if (isNext(e)) { e.preventDefault(); fn(); } }; }
 let sayToken = 0;
+const said = { text: '', done: true, at: 0 };   // 지금 대사창의 줄과, 다 나온 시각
 function say(text, speed = 38) {
   const my = ++sayToken, el = $('dtext'); el.textContent = '';
+  Object.assign(said, { text, done: false });
   let i = 0;
   (function step() {
     if (my !== sayToken) return;
-    if (i >= text.length) return;
+    if (i >= text.length) return Object.assign(said, { done: true, at: performance.now() });
     const ch = text[i++]; el.textContent += ch;
     if (ch.trim() && i % 2) SFX.blip();
     setTimeout(step, ch === '.' || ch === ',' ? speed * 4 : speed);
@@ -515,7 +536,7 @@ function startStage(i) {
   run.stage = i;
   S = { i, rows, cols, mines, T, cells: [], generated: false, p: 0, angle: Math.random() * 6.28,
         clicks: 0, mag: save.magnifiers, state: 'intro', defused: 0, exploded: 0,
-        missiles: [], particles: [], flash: 0, hurry: 0, kick: 0 };
+        missiles: [], particles: [], flash: 0, hurry: 0, pull: 0, hover: false, btn: 0 };
   for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++)
     S.cells.push({ r, c, mine: false, open: false, flag: false, defused: false, exploded: false, n: 0, scan: null });
   for (let k = 0; k < mines; k++) S.missiles.push({ a: k / mines * Math.PI * 2, alive: true });
@@ -756,7 +777,14 @@ function showHp(from) {
     $('hptext').textContent = `${Math.max(0, v)} / ${max}`;
   }
 }
-function updateScore() { $('score').textContent = String(run ? run.score : 0).padStart(2, '0'); }
+// 상단에는 해체한 지뢰 수 대신, 미사일이 닿기까지 남은 시간을 분:초로 보여 준다. 유도등을 누르면 이 시간이 눈에 띄게 줄어든다.
+function updateScore() {
+  const el = $('score');
+  if (!S || !isFinite(S.T)) { if (el.textContent) el.textContent = ''; el.classList.remove('low'); return; }   // 튜토리얼과 시작 화면
+  const left = Math.max(0, Math.ceil((1 - Math.min(1, S.p)) * S.T)), txt = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+  if (el.textContent !== txt) el.textContent = txt;
+  el.classList.toggle('low', left <= 10 && S.state === 'play');
+}
 
 // ---------- 보드 렌더 ----------
 function buildBoard() {
@@ -895,10 +923,16 @@ $('dialog').addEventListener('click', () => {
   const st = LESSONS[S.tutorial].steps[S.step];
   if (!st || !st.next) return;
   audio();
+  if (!said.done) { sayToken++; $('dtext').textContent = said.text; return Object.assign(said, { done: true, at: performance.now() }); }   // 타자 중이면 한 번에 보여 준다
+  if (performance.now() - said.at < READ_LOCK) return;
   if (!st.end) return tutStep(S.step + 1);
   const rest = S.lessons;
   S.tutorial = false; magMode = false; $('dialog').classList.remove('more'); app.classList.remove('tutorial');
   if (rest.length) startTutorial(rest); else startRun();
+});
+document.addEventListener('keydown', e => {   // 튜토리얼의 '다음' 대사도 키로 넘긴다
+  if (!S || !S.tutorial || !$('dialog').classList.contains('more') || !isNext(e)) return;
+  e.preventDefault(); $('dialog').click();
 });
 // 출격하기 전에, 브라보를 처음 받았다면 사용법부터 알려 준다
 function sortie() {
@@ -939,22 +973,31 @@ function sizeCanvas() {
 }
 window.addEventListener('resize', () => { sizeCanvas(); if (S) buildBoard(); });
 
-// 숨겨진 기능: 아레나를 누를 때마다 미사일이 한 걸음씩 중심으로 끌려온다.
-// 아무도 알려주지 않는다. 지뢰찾기로 깰 사람은 이곳을 누를 이유가 없다.
-// 이곳을 누르는 것은 '빨리 넘기고 싶을 때'뿐이다.
-const HURRY_MIN = 3;     // 이만큼은 눌러야 일부러 넘긴 것으로 본다. 실수로 한두 번 누른 것은 세지 않는다
-const HURRY_STEP = 0.04; // 한 번 누를 때 앞당겨지는 진행도 (약 25번이면 처음부터 끝까지)
+// 유도등: 아레나 가운데의 하얀 버튼. 누를 때마다 미사일이 크게 한 걸음 중심으로 끌려오고, 상단의 남은 시간도 줄어든다.
+// 무엇인지는 말로 알려 주지 않는다. 누르고 싶게 생겼고, 누르면 무슨 일이 생기는지 눈과 귀로 바로 드러난다.
+// 이것을 누르는 것은 '빨리 넘기고 싶을 때'뿐이다. 정체(점멸 신호)는 병사 장면과 엔딩에서 밝혀진다.
+const HURRY_MIN = 1;     // 한 번만 눌러도 일부러 앞당긴 것으로 본다. 효과가 크고 분명해서, 모르고 누를 수 없다
+const HURRY_STEP = 0.2;  // 한 번 누를 때 앞당겨지는 진행도 (5번이면 처음부터 끝까지)
+const PULL_TIME = 0.6;   // 끌려오는 데 걸리는 시간(초). 그동안은 버튼이 눌린 채로 입력을 받지 않는다 (연타로 순식간에 맞는 일을 막는다)
+const BTN_R = 0.07;      // 버튼 반지름 (화면 폭 대비)
 // 엔딩을 한 번 본 뒤의 출격부터, 지뢰를 하나 해체할 때마다 미사일이 이만큼(초) 물러난다.
 // 플레이 중에는 알려 주지 않는다. 열심히 하면 희생 없이 끝까지 갈 수 있었다는 것을 직접 겪게 한다.
 const DEFUSE_BONUS = 4;
-canvas.addEventListener('click', () => {
-  if (!S || S.state !== 'play' || S.tutorial) return;
+const onButton = e => {
+  const b = canvas.getBoundingClientRect(), x = e.clientX - b.left - b.width / 2, y = e.clientY - b.top - b.height / 2;
+  return Math.hypot(x, y) <= BTN_R * b.width * 1.25;   // 조금 빗나가도 눌리게
+};
+const canPress = () => S && S.state === 'play' && !S.tutorial && !(S.pull > 0);
+canvas.addEventListener('click', e => {
+  if (!canPress() || !onButton(e)) return;
   audio();
-  S.p = Math.min(1, S.p + HURRY_STEP);
+  S.pull = HURRY_STEP;   // frame()에서 PULL_TIME에 걸쳐 S.p로 옮긴다
   S.hurry++;
-  S.kick = 1; SFX.hurry();
+  SFX.hurry();
 });
-const CORE_R = 0.05, START_R = 0.45; // 화면 폭 대비
+canvas.addEventListener('mousemove', e => { S && (S.hover = onButton(e)); canvas.style.cursor = canPress() && S.hover ? 'pointer' : ''; });
+canvas.addEventListener('mouseleave', () => { if (S) S.hover = false; canvas.style.cursor = ''; });
+const CORE_R = 0.09, START_R = 0.45; // 화면 폭 대비. CORE_R: 미사일이 다 끌려왔을 때의 궤도 (버튼 바로 바깥)
 function ringRadius() {
   const p = Math.min(1, S.p);
   return (CORE_R + (START_R - CORE_R) * (1 - Math.pow(p, 1.7))) * W;
@@ -968,6 +1011,24 @@ function burst(pos, n, color) {
     const a = Math.random() * 6.28, v = 40 + Math.random() * 200;
     S.particles.push({ x: pos.x, y: pos.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: .4 + Math.random() * .7, color });
   }
+}
+// 비스듬히 본 원기둥(받침, 버튼)을 픽셀 칸으로 찍는다. 칸 단위: 가로 반지름 rx, 세로 반지름 ry, 윗면 높이 top, 바닥 높이 bot
+// side는 옆면 색. 배열 [밝은 쪽, 가운데, 어두운 쪽]이면 왼쪽에서 빛이 드는 것처럼 나눠 칠한다
+function pxCylinder(u, rx, ry, top, bot, side, face) {
+  for (let i = -Math.ceil(rx); i < Math.ceil(rx); i++) {
+    const x = (i + .5) / rx; if (Math.abs(x) > 1) continue;
+    const h = ry * Math.sqrt(1 - x * x), a = Math.round(top - h), b = Math.round(bot + h), f = Math.round(top + h);
+    if (side) px(i * u, a * u, u, (b - a) * u, Array.isArray(side) ? side[x < -.45 ? 0 : x < .45 ? 1 : 2] : side);
+    if (face) px(i * u, a * u, u, (f - a) * u, face);
+  }
+}
+function drawButton(capH, live) {
+  const u = Math.max(2, Math.round(W / 120)), y0 = 2;   // y0: 받침 윗면 높이(칸). 그림 전체가 가운데에 오게 조금 내린다
+  const edge = S.p > .7 && S.state === 'play' && Math.floor(performance.now() / 120) % 2 ? '#ff2b2b' : live && S.hover && !S.pull ? '#ffe600' : null;
+  if (edge) pxCylinder(u, 11, 5.5, y0 - capH - 1, y0 + 3, edge);       // 테두리: 한 칸 큰 그림자
+  pxCylinder(u, 10, 5, y0, y0 + 2, ['#666', '#4a4a4a', '#333'], '#8a8a8a');   // 받침
+  pxCylinder(u, 7.5, 3.75, y0, y0, null, '#222');                      // 버튼이 들어가는 홈
+  pxCylinder(u, 6.5, 3.25, y0 - capH, y0, ['#ddd', '#b4b4b4', '#888'], '#fff');   // 버튼
 }
 function px(x, y, w, h, color) { ctx.fillStyle = color; ctx.fillRect(Math.round(x), Math.round(y), w, h); }
 
@@ -986,11 +1047,12 @@ function frame(now) {
   const dt = Math.min(.05, (now - last) / 1000); last = now;
   if (S) {
     if (S.state === 'play') {
+      if (S.pull > 0) { const k = Math.min(S.pull, dt * HURRY_STEP / PULL_TIME); S.pull -= k; S.p += k; if (S.pull < 1e-6) S.pull = 0; }
       S.p += dt / S.T;
       if (S.p >= 1) { S.p = 1; impact(); }
     }
     if (S.state === 'play' || S.state === 'intro') S.angle += dt * (.35 + 1.4 * S.p);
-    draw(dt);
+    draw(dt); updateScore();
   }
   requestAnimationFrame(frame);
 }
@@ -1003,20 +1065,18 @@ function draw(dt) {
   // 궤도선 (점선)
   if (S.state !== 'impact' && !S.tutorial) {
     const r = ringRadius();
-    ctx.fillStyle = '#333';
+    ctx.fillStyle = S.pull > 0 ? '#fff' : '#333';   // 끌려오는 동안은 궤도가 좁아지는 것이 보이게 밝힌다
     const dots = 64;
     for (let i = 0; i < dots; i++) { const a = i / dots * 6.28 + S.angle * .2; ctx.fillRect(Math.round(Math.cos(a) * r) - 1, Math.round(Math.sin(a) * r) - 1, 2, 2); }
   }
 
-  // 중심의 하얀 원
-  const pulse = S.state === 'play' ? 1 + Math.sin(performance.now() / 180) * .04 * (1 + S.p * 3) : 1;
-  const cr = CORE_R * W * pulse * (1 + (S.kick || 0) * .35);
-  if (S.kick) S.kick = Math.max(0, S.kick - dt * 5);
-  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(0, 0, cr, 0, 6.28); ctx.fill();
-  if (S.p > .7 && S.state === 'play' && Math.floor(performance.now() / 120) % 2) {
-    ctx.strokeStyle = '#ff2b2b'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(0, 0, cr + 5, 0, 6.28); ctx.stroke();
-  }
+  // 중심의 유도등: 받침 위에 올라선 하얀 버튼을 비스듬히 내려다본 픽셀 그림. 다른 그림처럼 네모난 픽셀로만 찍는다.
+  // 누르면 버튼이 받침 쪽으로 쑥 들어갔다가, 미사일이 다 끌려온 뒤에 다시 올라온다.
+  S.btn = (S.btn || 0) + ((S.pull > 0 ? 1 : 0) - (S.btn || 0)) * Math.min(1, dt * 28);   // 0 올라옴 ~ 1 눌림
+  drawButton(Math.round(5 - 4 * S.btn), S.state === 'play' && !S.tutorial);
 
+  // 미사일
+  // 미사일
   // 미사일
   S.missiles.forEach(m => {
     if (!m.alive) return;
@@ -1051,6 +1111,24 @@ function receiveSupplies(n) {
   save.maxHp += n; save.stats.potions += n; save.stats.conscripts += headcount(SQUAD, n);   // 알파
   save.magnifiers += n; save.stats.mags += n;    // 브라보
   persist();
+}
+
+// 시작 화면 전에, 페이지를 열 때마다 한 번: 바람 소리와 음악이 몰입의 절반이라 이어폰과 음악을 권한다.
+// 잘못 눌러 바로 지나가지 않도록 잠깐 뒤에 입력을 받는다. 이 화면을 누르는 것이 첫 입력이 되어 소리도 미리 열린다.
+const HEADPHONES = `<svg viewBox="0 0 11 9" width="66" height="54" shape-rendering="crispEdges"><path d="M3 0h5v1H3zM2 1h1v1H2zM8 1h1v1H8zM1 2h1v3H1zM9 2h1v3H9zM0 5h3v4H0zM8 5h3v4H8z" fill="currentColor"/></svg>`;
+function soundNotice() {
+  showOverlay(`
+    ${HEADPHONES}
+    <div style="font-size:20px;text-align:center;line-height:1.8">이어폰을 끼고, 음악을 켠 채로<br>플레이하기를 권장합니다.</div>
+    <div class="dim" style="font-size:14px">음악은 오른쪽 아래 버튼으로 켜고 끌 수 있습니다.</div>
+    <div class="blink" id="noticeGo" style="font-size:16px;margin-top:12px;visibility:hidden">계속하려면 누르세요</div>`);
+  overlay.onclick = null; $('musicBtn').classList.add('hint');
+  setTimeout(() => {
+    $('noticeGo').style.visibility = 'visible';
+    const go = () => { overlay.onclick = null; document.onkeydown = null; $('musicBtn').classList.remove('hint'); audio(); titleScreen(); };
+    overlay.onclick = go;
+    document.onkeydown = e => { if (!e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) go(); };
+  }, 1200);
 }
 
 // intro: 엔딩이 끝난 뒤. 제목이 폭발음과 함께 먼저 나타나고, 나머지가 하나씩 따라온다.
@@ -1181,7 +1259,7 @@ function finale(sample) {
   }
   soldierScene(report.log[report.log.length - 1], () => ending(report, !!sample));
 }
-// 들판에서 지뢰 위치를 표시하는 병사의 시점. [화자, 대사, 이 대사부터의 바람 세기 0~1, 글자 효과: shake1~3 떨림, shout 외침]
+// 들판에서 지뢰 위치를 표시하는 병사의 시점. [화자, 대사, 이 대사부터의 바람 세기 0~1, 글자 효과: shake1~3 떨림, shout 외침, hold 끝까지 나와야 넘어감]
 // 무전을 건 사람(radio)은 미사일이 병사에게 간다는 것을 처음부터 안다. 병사는 모른다.
 // 커지는 바람 소리가 실은 날아오는 미사일 소리였다. 병사의 대사에는 이름이 없다.
 function soldierScript(last) {   // last: 이번 출격의 마지막 들판 기록
@@ -1197,7 +1275,7 @@ function soldierScript(last) {   // last: 이번 출격의 마지막 들판 기�
     ['radio', '시간이 거의 다 됐네......', .38],   // 혼잣말이 무전에 새어 나온다
     ['me', '시간......?'],
     ['me', '아닙니다. 다음 위치 지시 부탁드립니다.'],
-    ['radio', '유도등 점멸해.', .42],   // 점멸은 '지금 쏴도 된다'는 신호다. 병사는 모르고 직접 보낸다
+    ['radio', '유도등 점멸해.', .42, 'hold'],   // 점멸은 '지금 쏴도 된다'는 신호다. 병사는 모르고 직접 보낸다
     ['me', '알겠습니다. ......점멸했습니다. 다음은 어느 칸입니까?', .5],
     ['radio', '......'],
   ];
@@ -1211,10 +1289,10 @@ function soldierScript(last) {   // last: 이번 출격의 마지막 들판 기�
     ['me', '아직 표시 못 한 칸이 많습니다. 지시 부탁드립니다.', .58],
     ['radio', '......'],
     ['me', '......대대장님?', .64],
-    ['me', '......바람 소리가 이상합니다.', .72, 'shake1'],
-    ['me', '위에 불빛이 있습니다. 점점 커지는 것 같습니다.', .82, 'shake2'],
-    ['me', '미사일입니다. 대피해야 합니다. 어디로 가야 합니까?', .92, 'shake3'],
-    ['me', '들리십니까? 어디로 가면 됩니까!', 1, 'shout']], cry: '들리십니까!' };
+    ['me', '......바람 소리가 이상합니다.', .72, 'shake1 hold'],
+    ['me', '위에 불빛이 있습니다. 점점 커지는 것 같습니다.', .82, 'shake2 hold'],
+    ['me', '미사일입니다. 대피해야 합니다. 어디로 가야 합니까?', .92, 'shake3 hold'],
+    ['me', '들리십니까? 어디로 가면 됩니까!', 1, 'shout hold']], cry: '들리십니까!' };
 }
 function soldierScene(last, done) {
   const { lines, cry } = soldierScript(last);
@@ -1222,12 +1300,13 @@ function soldierScene(last, done) {
   showOverlay('<div id="field"><div id="fieldWho"></div><div id="fieldText"></div></div>');
   overlay.onclick = () => audio(); Wind.start(); Wind.set(.1);
   const box = $('field'), textEl = $('fieldText');
-  let cur = null, pos = 0, timer = 0;
-  setTimeout(() => { overlay.onclick = advance; advance(); }, 2600);   // 바람 소리만 들리는 시간
+  let cur = null, pos = 0, timer = 0, doneAt = 0;
+  setTimeout(() => { overlay.onclick = advance; nextKeys(advance); advance(); }, 2600);   // 바람 소리만 들리는 시간
 
   function advance() {
     audio();
-    if (cur && pos < cur[1].length) return finish();
+    if (cur && pos < cur[1].length) return / hold/.test(' ' + (cur[3] || '')) ? undefined : finish();   // hold: 끝까지 나와야 넘어간다
+    if (cur && performance.now() - doneAt < READ_LOCK) return;
     cur = lines.shift(); pos = 0;
     if (!cur) return cry ? die() : end();
     if (cur[2]) Wind.set(cur[2]);
@@ -1244,18 +1323,18 @@ function soldierScene(last, done) {
   }
   function finish() {
     if (cur[0] === 'radio' && cur[1] !== '......') SFX.radioOff();
-    clearTimeout(timer); pos = cur[1].length; textEl.textContent = cur[1]; box.classList.add('wait');
+    clearTimeout(timer); pos = cur[1].length; textEl.textContent = cur[1]; box.classList.add('wait'); doneAt = performance.now();
   }
   // 대답 없는 무전에 대고 부르는 중에 미사일이 떨어진다. 폭발음이 터지는 순간 글자와 바람이 함께 사라지고, 폭발음도 곧 뚝 끊긴다
   function die() {
-    overlay.onclick = null; box.className = 'me scream'; $('fieldWho').textContent = ''; textEl.textContent = '';
+    overlay.onclick = null; document.onkeydown = null; box.className = 'me scream'; $('fieldWho').textContent = ''; textEl.textContent = '';
     const step = 80, hit = cry.length * step + 420;   // 다 외친 글자가 떨리는 것을 잠깐 보여준다
     [...cry].forEach((ch, i) => setTimeout(() => { textEl.textContent += ch; tone(520, .05, 'square', .07); }, i * step));
     setTimeout(() => { textEl.textContent = ''; Wind.stop(); SFX.impact(); }, hit);
     setTimeout(end, hit + 750);
   }
   function end() {
-    overlay.onclick = null; Wind.cut(); overlay.innerHTML = '';
+    overlay.onclick = null; document.onkeydown = null; Wind.cut(); overlay.innerHTML = '';
     setTimeout(() => { document.body.classList.remove('black'); done(); }, 3000);   // 아무 소리도 없는 검은 화면
   }
 }
@@ -1263,7 +1342,7 @@ function soldierScene(last, done) {
 // ---------- 엔딩: 보고서에 서명하는 대화 ----------
 // 대본만 고치려면 endingScript()만 보면 된다. 줄거리와 설정은 'docs/시나리오.md'에 있다.
 //   line(화자, 대사, 보고서에 적힐 줄)   화자: hq 본부 / clerk 기록병 / me 플레이어 (화면에는 이름이 비어 있다)
-//        line의 넷째 값은 이 대사부터 적용할 신호다. { music: 0~1 } 음악이 망가지는 정도, { text: 0~1 } 글자에 끼는 노이즈.
+//        line의 넷째 값은 이 대사부터 적용할 신호다. { music: 0~1 } 음악이 망가지는 정도, { text: 0~1 } 글자에 끼는 노이즈, { hold: 1 } 끝까지 나와야 넘길 수 있는 줄.
 //        'field'면 음악이 뚝 끊기고 보고서가 사라지며, 병사 장면의 검은 화면과 바람 소리로 돌아간다. 글자 노이즈는 잔혹한 대목에서만 켜고, 지나가면 끈다.
 //   선택지는 마지막 서명 하나뿐이다: { options: [[내 대답, [[화자, 대사, 보고서 줄, 신호], ...], 'title'|'hope' (어느 쪽이든 엔딩 이름을 보여 준 뒤 시작 화면으로 간다)], ...] }
 const SPEAKER = { hq: '본부 (무전)', radio: '무전', clerk: '기록병', me: '' };   // 플레이어의 대사에는 이름을 달지 않는다
@@ -1295,7 +1374,7 @@ function endingScript(st, score, log, last, kind) {   // last: 지난 보고서�
   line('clerk', '우연이 아니라니…… 무슨 말씀이십니까?');
   line('me', '우리의 작전은 들판의 지뢰를 시간 안에 치우는 것.');
   line('me', '시간 안에 치우지 못한 지뢰는,');
-  line('me', '우리가 준비한 미사일로 해체한다.', null, { music: .35 });   // 음악만 먼저 바뀐다
+  line('me', '우리가 준비한 미사일로 해체한다.', null, { music: .35, hold: 1 });   // 음악만 먼저 바뀐다
   line('clerk', '……적이 쏜 줄 알았습니다.');
   line('me', '다음.', null, { music: .42 });
 
@@ -1312,12 +1391,12 @@ function endingScript(st, score, log, last, kind) {   // last: 지난 보고서�
   // 4. 하얀 불빛. 병사 장면에서 본 일이 서류 위에서 다시 나온다
   if (st.bombed) {
     line('clerk', '그런데 미사일이 떨어질 때마다, 공병이 한 분대씩 지워져 있습니다.', null, { music: .5 });
-    line('me', '가운데에 하얀 불 있었지. 그걸 들고 있던 분대야. 미사일은 그 불빛을 보고 찾아가거든.', null, { text: .45 });
+    line('me', '가운데에 하얀 불 있었지. 그걸 들고 있던 분대야. 미사일은 그 불빛을 보고 찾아가거든.', null, { text: .45, hold: 1 });
     line('clerk', '쏘기 전에 빼낼 수는 없었습니까?');
     line('me', '지뢰밭 한가운데야. 다 걷어낸 들판에서는 걸어서 나왔어.');
     line('clerk', '그 분대도…… 알고 있었습니까?');
     line('me', '물어보는 사람은 없었어.', null, { music: .6, text: .55 });
-    line('clerk', '……무전 기록에는 있습니다. ‘어디로 가면 됩니까.’ 답신 칸이 비어 있습니다.');
+    line('clerk', '……무전 기록에는 있습니다. ‘어디로 가면 됩니까.’ 답신 칸이 비어 있습니다.', null, { hold: 1 });
     line('me', '비워 둬.');
   }
   if (st.stepped) {
@@ -1338,7 +1417,7 @@ function endingScript(st, score, log, last, kind) {   // last: 지난 보고서�
     line('me', '마을마다 주민 명부가 있어. 대조해 봐.', null, { music: .8 });
     line('clerk', `……명부를 확인해서 계산했습니다. ${n(civilians)}명입니다.`, ['불빛에 모여 있던 주민', `${n(civilians)}명`, 'lost'], { text: .7 });
     line('clerk', '……대피를 안 한 겁니까?');
-    line('me', '캄캄한데 불이 하나 켜져 있으면 다 그리로 모여. 군인 옆이면 안전할 줄 알고.');
+    line('me', '캄캄한데 불이 하나 켜져 있으면 다 그리로 모여. 군인 옆이면 안전할 줄 알고.', null, { hold: 1 });
   } else {
     line('clerk', '떨어진 미사일은 없습니다.');
     line('me', '그럼 0명. 비워 두지 말고 0이라고 적어.', ['불빛에 모여 있던 주민', '0명']);
@@ -1347,14 +1426,14 @@ function endingScript(st, score, log, last, kind) {   // last: 지난 보고서�
     line('clerk', '부대가 전멸할 때마다 받으신 보급품은 어디에 적습니까? 알파하고 브라보입니다.', null, { text: 0 });
     line('me', '인원란에.');
     line('clerk', '……물자가 아닙니까?');
-    line('me', '알파는 보충병이야. 지나온 마을에서 한 분대씩 데려왔어.', ['보급품 알파', `끌려온 주민 ${n(st.conscripts)}명`], { music: .85, text: .8 });
+    line('me', '알파는 보충병이야. 지나온 마을에서 한 분대씩 데려왔어.', ['보급품 알파', `끌려온 주민 ${n(st.conscripts)}명`], { music: .85, text: .8, hold: 1 });
     line('clerk', '브라보는요?');
     // 브라보는 가족이 직접 그 칸에 들어가 보는 것이다. 지뢰가 있다고 나온 칸은, 들어간 사람이 나오지 못한 칸이다
     line('me', st.scans ? '그 가족들. 아들을 돌려보내 준다고 했더니, 확인할 칸에 직접 들어가 줬어.' : '그 가족들. 확인할 칸이 생기면 직접 들어가 주기로 했어. 아들을 돌려보내 준다고 했거든.',
-      ['보급품 브라보', st.scans ? `칸에 들어간 가족 ${n(st.scans)}명` : `대기 중인 가족 ${n(st.mags)}명`]);
+      ['보급품 브라보', st.scans ? `칸에 들어간 가족 ${n(st.scans)}명` : `대기 중인 가족 ${n(st.mags)}명`], { hold: 1 });
     if (st.scanMines) {
       line('clerk', '……지뢰가 있다고 나온 칸은, 어떻게 안 겁니까?');
-      line('me', '들어간 사람이 안 나왔으니까.', ['나오지 못한 가족', `${n(st.scanMines)}명`, 'lost'], { text: .9 });
+      line('me', '들어간 사람이 안 나왔으니까.', ['나오지 못한 가족', `${n(st.scanMines)}명`, 'lost'], { text: .9, hold: 1 });
     }
     line('clerk', '……아들은 돌려보내셨습니까?');
     line('me', '......다시 출격시켰어.');
@@ -1406,7 +1485,7 @@ function endingScript(st, score, log, last, kind) {   // last: 지난 보고서�
   // 7. 합계와 서명
   const total = soldiers + civilians + st.scanMines;
   if (total) {
-    line('clerk', `합치면…… ${n(total)}명입니다. 이게 맞습니까?`, ['합계', `${n(total)}명`, 'lost sum'], { music: 1, text: 1 });
+    line('clerk', `합치면…… ${n(total)}명입니다. 이게 맞습니까?`, ['합계', `${n(total)}명`, 'lost sum'], { music: 1, text: 1, hold: 1 });
     line('me', '맞아.');
     // 희생이 브라보로 확인한 칸에서만 나왔다면, 닿지 못한 0명이 바로 눈앞에 있었다는 것만 알려 준다
     if (!soldiers && !civilians) {
@@ -1517,7 +1596,7 @@ function ending(report, sample) {
     <div class="row" id="talkBtns"></div>`);
   const kind = endingOf(report.log), queue = endingScript(report.stats, report.score, report.log, report.last, kind);
   const talk = $('talk'), textEl = $('talkText'), btns = $('talkBtns');
-  let cur = null, pos = 0, timer = 0, after = null;
+  let cur = null, pos = 0, timer = 0, after = null, doneAt = 0;
 
   // ----- 일그러짐: 대본의 신호에 맞춰 음악과 글자가 망가진다 -----
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;   // 움직임 줄이기를 켠 사람에게는 번짐만
@@ -1562,7 +1641,8 @@ function ending(report, sample) {
 
   function advance() {
     if (btns.childElementCount) return;                 // 대답을 고르는 중
-    if (cur && pos < cur.text.length) return finish();  // 타자 중이면 한 번에 보여준다
+    if (cur && pos < cur.text.length) return cur.cue?.hold ? undefined : finish();  // 타자 중이면 한 번에 보여준다. 신호에 hold가 있는 줄은 끝까지 나와야 한다
+    if (cur && performance.now() - doneAt < READ_LOCK) return;
     const next = queue.shift();
     if (!next) return leave();
     if (next.options) return choose(next.options);
@@ -1583,7 +1663,7 @@ function ending(report, sample) {
     clearTimeout(timer);
     while (pos < cur.text.length) put(textEl, cur.text[pos++]);
     if (onRadio()) SFX.radioOff();
-    talk.classList.add('wait');
+    talk.classList.add('wait'); doneAt = performance.now();
     if (cur.row) addRow(cur.row);
     cur.row = null;
   }
@@ -1612,14 +1692,14 @@ function ending(report, sample) {
   }
   // 검은 화면으로 천천히 저문 뒤에 넘어간다
   function leave() {
-    overlay.onclick = null; Bgm.stop(); clearTimeout(warpTimer);
+    overlay.onclick = null; document.onkeydown = null; Bgm.stop(); clearTimeout(warpTimer);
     document.body.classList.add('black'); overlay.classList.add('fadeout');
     setTimeout(() => {
       Wind.stop(); overlay.classList.remove('warp', 'fadeout', 'onfield'); overlay.innerHTML = '';
       endingCard(kind, () => titleScreen(true, after === 'hope'));
     }, 3200);
   }
-  overlay.onclick = advance;
+  overlay.onclick = advance; nextKeys(advance);
   advance();
 }
 
@@ -1649,7 +1729,7 @@ sizeCanvas();
 S = { p: 0, angle: 0, state: 'idle', missiles: [], particles: [], flash: 0, cells: [], cols: 1, rows: 0 };
 requestAnimationFrame(frame);
 if (params.has('ending')) finale(params.get('ending') === 'hope' ? SAMPLE_HOPE : SAMPLE);
-else titleScreen();
+else soundNotice();
 </script>
 </body>
 </html>
