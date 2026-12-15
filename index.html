@@ -807,7 +807,7 @@ function handle(cell, isFlag) {
 const LESSONS = {
   basic: { mines: [[0, 4], [4, 0]], mag: 0, steps: {
     1: { hint: [2, 2], text: '지뢰가 묻힌 들판입니다.\n반짝이는 칸을 눌러 열어 주십시오.' },
-    2: { next: true, text: '숫자는 그 칸을 둘러싼 8칸 안에\n지뢰가 몇 개 묻혀 있는지 알려 드립니다.' },
+    2: { next: true, text: '숫자는 그 칸을 둘러싼 8칸에\n묻힌 지뢰의 수입니다.' },
     3: { hint: [0, 4], flagOnly: true, text: '오른쪽 위의 1을 봐 주십시오. 그 옆에 닫힌 칸은 하나뿐입니다.\n그러니 그 칸이 지뢰입니다. 마우스 오른쪽 버튼으로 눌러(우클릭) 깃발을 꽂아 주십시오.' },
     4: { hint: [0, 3], text: '깃발만으로는 해체되지 않습니다.\n깃발 옆의 숫자 칸을 눌러 주십시오. 깃발 수가 숫자와 맞으면 해체됩니다.\n(깃발은 한 번 더 우클릭하시면 뽑힙니다.)' },
     5: { text: '해체되었습니다.\n왼쪽 아래에 남은 하나도 같은 방법으로 해체해 주십시오.' },
@@ -819,7 +819,7 @@ const LESSONS = {
     2: { button: true, text: '아래의 브라보 버튼을 눌러 켜 주십시오.' },
     3: { hint: [1, 3], text: '확인할 칸을 눌러 주십시오.' },
     4: { next: true, text: '빨간 점선은 그 아래 지뢰가 있다는 뜻입니다.\n초록 점선이면 안전한 칸입니다.' },
-    5: { next: true, text: '한 번 확인한 칸은 다시 쓸 수 없습니다.\n하지만 필드가 바뀌면 가지신 수만큼 다시 채워집니다. 아끼지 않으셔도 됩니다.' },
+    5: { next: true, text: '한 번 쓴 브라보는 그 필드에서 다시 쓸 수 없습니다.\n하지만 필드가 바뀌면 가지신 수만큼 다시 채워집니다. 아끼지 않으셔도 됩니다.' },
     6: { next: true, end: true, text: '그럼, 출격하십시오.' },
   } },
 };
@@ -1034,7 +1034,7 @@ function hideOverlay() { overlay.classList.remove('show'); overlay.innerHTML = '
 
 // 보급품: 게임 오버가 되면 넘긴 필드 수에 따라 받는다. 정체는 엔딩에서 밝혀진다.
 const SUPPLIES = [
-  { name: '보급품 알파', desc: '최대 체력이 1 늘어난다.' },
+  { name: '보급품 알파', desc: '최대 HP가 1 늘어난다.' },
   { name: '보급품 브라보', desc: '켜고 칸을 누르면, 그 아래 지뢰가 있는지 알려준다.\n필드마다 가진 수만큼 쓸 수 있다.' },
 ];
 function receiveSupplies(n) {
@@ -1045,17 +1045,10 @@ function receiveSupplies(n) {
 
 // intro: 엔딩이 끝난 뒤. 제목이 폭발음과 함께 먼저 나타나고, 나머지가 하나씩 따라온다.
 function titleScreen(intro, quiet) {   // quiet: 희생 없이 끝난 결말 뒤에는 폭발음 없이 제목이 나타난다
-  const info = save.runs > 0
-    ? `출격 ${save.runs}회 · 최대 HP ${save.maxHp} · 브라보 ${save.magnifiers}${save.cleared ? ' · 정복 완료 ' + save.cleared + '회' : ''}`
-    : '';
   showOverlay(`
     <div class="big">DEFUSE</div>
     <div class="blink" style="font-size:20px">PRESS ANY KEY TO START</div>
-    ${info ? `<div class="sub">${info}</div>` : ''}
-    <div class="row">
-      ${save.overs > 0 ? `<button id="tutBtn" style="font-size:12px;border-width:2px;color:#777;border-color:#777">튜토리얼</button>` : ''}
-      ${info ? `<button id="resetBtn" style="font-size:12px;border-width:2px;color:#777;border-color:#777">기록 지우기</button>` : ''}
-    </div>
+    ${save.overs > 0 ? `<div class="row"><button id="tutBtn" style="font-size:12px;border-width:2px;color:#777;border-color:#777">튜토리얼</button></div>` : ''}
   `);
   if (!intro) return ready();
   const rest = [...overlay.children].slice(1);
@@ -1068,10 +1061,6 @@ function titleScreen(intro, quiet) {   // quiet: 희생 없이 끝난 결말 뒤
     overlay.onclick = start;
   }
   function start(e) {
-    if (e.target.id === 'resetBtn') {
-      if (confirm('모든 기록(최대 체력, 보급품, 통계)을 지울까요?')) { save = freshSave(); persist(); titleScreen(); }
-      return;
-    }
     overlay.onclick = null; document.onkeydown = null; audio();
     SFX.clear();
     if (e.target.id === 'tutBtn') return chooseTutorial();
@@ -1084,7 +1073,7 @@ function titleScreen(intro, quiet) {   // quiet: 희생 없이 끝난 결말 뒤
 function chooseTutorial() {
   showOverlay(`
     <div class="lines" style="text-align:center;font-size:20px">무엇을 확인하시겠습니까?</div>
-    <div class="row"><button id="tBasic">게임 진행 방법</button><button id="tBravo">아이템 사용 방법</button><button id="tAll">모두</button></div>
+    <div class="row"><button id="tBasic">작전 진행 방법</button><button id="tBravo">보급품 사용 방법</button><button id="tAll">모두</button></div>
   `);
   overlay.onclick = null;
   const go = lessons => () => { hideOverlay(); startTutorial(lessons); };
@@ -1183,8 +1172,8 @@ function soldierScript(last) {   // last: 이번 출격의 마지막 들판 기�
     ['radio', '불은 켜져 있나.'],
     ['me', '네, 들고 있습니다. 거기서도 보이십니까?', .34],
     ['radio', '잘 보인다.'],
-    ['radio', '시간이 거의 다 됐네...', .38],   // 혼잣말이 무전에 새어 나온다
-    ['me', '시간..?'],
+    ['radio', '시간이 거의 다 됐네......', .38],   // 혼잣말이 무전에 새어 나온다
+    ['me', '시간......?'],
     ['me', '아닙니다. 다음 위치 지시 부탁드립니다.'],
     ['radio', '유도등 점멸해.', .42],   // 점멸은 '지금 쏴도 된다'는 신호다. 병사는 모르고 직접 보낸다
     ['me', '알겠습니다. ......점멸했습니다. 다음은 어느 칸입니까?', .5],
@@ -1279,13 +1268,13 @@ function endingScript(st, score, log, last) {   // last: 지난 보고서의 숫
   line('clerk', `이번에 걷어낸 지뢰, ${n(score)}개.`, ['이번에 걷어낸 지뢰', `${n(score)}개`]);
   line('clerk', `취소된 미사일, ${n(score)}발.`, ['취소된 미사일', `${n(score)}발`]);
   line('clerk', '우연히도 두 숫자가 같았습니다.');
-  line('clerk', '마치 적군이 지뢰라도 노린 것 같군요.');
+  line('clerk', '마치 적군이 지뢰만 노린 것 같군요.');
   line('me', '우연이 아니야.');
-  line('clerk', '우연이 아니라니, ... 그게 무슨 말씀이십니까?');
+  line('clerk', '우연이 아니라니…… 무슨 말씀이십니까?');
   line('me', '우리의 작전은 들판의 지뢰를 시간 안에 치우는 것.');
   line('me', '시간 안에 치우지 못한 지뢰는,');
   line('me', '우리가 준비한 미사일로 해체한다.', null, { music: .35 });   // 음악만 먼저 바뀐다
-  line('clerk', '......적이 쏜 줄 알았습니다.');
+  line('clerk', '……적이 쏜 줄 알았습니다.');
   line('me', '다음.', null, { music: .42 });
 
   // 3. 첫 번째 읽기: 게임의 결과로
