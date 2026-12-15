@@ -152,6 +152,12 @@
   body.black #musicBtn { visibility: hidden; }
   #overlay.fadeout > * { opacity: 0; transition: opacity 2s linear; }
   #overlay.intro > .late { visibility: hidden; }
+  button.small { font-size: 12px; border-width: 2px; color: var(--dim); border-color: var(--dim); }
+  .elist { display: flex; flex-direction: column; gap: 10px; width: min(360px, 90%); }
+  .elist div { border: 3px solid var(--fg); padding: 12px 16px; font-size: 20px; }
+  .elist .locked { color: #555; border-color: #555; }
+  #overlay.fadein > * { animation: fadein 2s linear; }
+  @keyframes fadein { from { opacity: 0; } }
   .row { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
   .blink { animation: blink 1s steps(2) infinite; }
   @keyframes blink { 50% { opacity: 0; } }
@@ -206,7 +212,7 @@ const VILLAGES = ['송당리', '선흘리', '가시리'];
 // ---------- 저장 ----------
 const SAVE_KEY = 'defuse-save-v1';
 function freshSave() {
-  return { maxHp: 2, magnifiers: 0, runs: 0, cleared: 0, overs: 0, seen: { basic: false, bravo: false },   // seen: 이미 본 튜토리얼
+  return { maxHp: 2, magnifiers: 0, runs: 0, cleared: 0, overs: 0, seen: { basic: false, bravo: false }, endings: [],   // seen: 이미 본 튜토리얼, endings: 이미 본 엔딩 번호
     stats: { defused: 0, exploded: 0, hpLost: 0, bombed: 0, idleFields: 0, fields: 0, potions: 0, mags: 0, hurriedFields: 0, stepped: 0, scans: 0, scanMines: 0,
       soldiers: 0, civilians: 0, conscripts: 0 } };   // scans: 브라보를 쓴 횟수(칸에 들어간 가족), scanMines: 그중 지뢰가 있던 칸 / 돌아오지 못한 공병, 죽은 주민, 끌려온 보충병의 인원
 }
@@ -221,11 +227,11 @@ try { const raw = localStorage.getItem(SAVE_KEY); if (raw) { const old = JSON.pa
 // 실제 저장 기록은 읽지도 쓰지도 않는다.
 const SAMPLE = { score: 31, stats: { defused: 87, stepped: 6, hpLost: 23, bombed: 214, idleFields: 9, hurriedFields: 4, potions: 5, mags: 5, scans: 23, scanMines: 9, soldiers: 236, civilians: 8617, conscripts: 48 },
   log: [[3, 0], [4, 0], [6, 0], [9, 0], [9, 3, 9, 127], [0, 16, 12, 652, 1], [0, 21, 7, 831, 1], [0, 28, 14, 1109, 1], [0, 36, 8, 1457, 0, 37], [0, 48, 11, 1893, 0, 31]]
-    .map(([defused, hit, soldiers = 0, civilians = 0, idle, early]) => ({ defused, stepped: 0, hit, soldiers, civilians, idle: !!idle, early: early || 0 })) };
+    .map(([defused, hit, soldiers = 0, civilians = 0, idle, early], i) => ({ defused, stepped: 0, hit, soldiers, civilians, scans: i < 5 ? 2 : 0, idle: !!idle, early: early || 0 })) };
 // 희생 없이 깬 출격의 예시 (주소의 ?ending=hope). 지난 보고서는 SAMPLE과 같은 숫자였다
 const SAMPLE_HOPE = { score: STAGES.reduce((a, s) => a + s[2], 0),
   stats: { ...Object.fromEntries(Object.keys(SAMPLE.stats).map(k => [k, 0])), defused: STAGES.reduce((a, s) => a + s[2], 0), potions: 5, mags: 5, conscripts: 48 },
-  log: STAGES.map(s => ({ defused: s[2], stepped: 0, hit: 0, soldiers: 0, civilians: 0, scanMines: 0, idle: false, early: 0 })),
+  log: STAGES.map(s => ({ defused: s[2], stepped: 0, hit: 0, soldiers: 0, civilians: 0, scans: 0, scanMines: 0, idle: false, early: 0 })),
   last: { bombed: 214, total: 8862 } };
 function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) {} }
 
@@ -716,7 +722,7 @@ function impact() {
 function conquer() {
   save.stats.fields++;
   if (S.clicks === 0 && S.hurry < HURRY_MIN) save.stats.idleFields++;
-  run.log.push({ defused: S.defused, stepped: S.exploded, hit: S.hit || 0, soldiers: S.soldiers || 0, civilians: S.civilians || 0, scanMines: S.scanMines || 0, idle: S.clicks === 0 && S.hurry < HURRY_MIN,
+  run.log.push({ defused: S.defused, stepped: S.exploded, hit: S.hit || 0, soldiers: S.soldiers || 0, civilians: S.civilians || 0, scans: S.scans || 0, scanMines: S.scanMines || 0, idle: S.clicks === 0 && S.hurry < HURRY_MIN,
     early: S.bombed && S.hurry >= HURRY_MIN ? Math.round(Math.min(1, S.hurry * HURRY_STEP) * S.T) : 0 });   // early: 유도등 신호로 앞당긴 시간(초)
   if (S.hurry >= HURRY_MIN && S.bombed) save.stats.hurriedFields++;   // 미사일을 앞당겨 맞고 넘긴 필드만. 직접 해체해 깼다면 세지 않는다
   persist();
@@ -783,7 +789,7 @@ function handle(cell, isFlag) {
     if (cell.open || cell.defused || cell.exploded || S.mag <= 0) return;
     if (!S.generated) generate(cell);
     cell.scan = cell.mine ? 'mine' : 'safe';
-    if (!S.tutorial) { save.stats.scans++; if (cell.mine) { save.stats.scanMines++; S.scanMines = (S.scanMines || 0) + 1; } persist(); }
+    if (!S.tutorial) { save.stats.scans++; S.scans = (S.scans || 0) + 1; if (cell.mine) { save.stats.scanMines++; S.scanMines = (S.scanMines || 0) + 1; } persist(); }
     S.mag--; magMode = S.mag > 0 && magMode; SFX.scan();
     updateTools(); renderBoard();
     if (S.tutorial) tutCheck();
@@ -1048,7 +1054,7 @@ function titleScreen(intro, quiet) {   // quiet: 희생 없이 끝난 결말 뒤
   showOverlay(`
     <div class="big">DEFUSE</div>
     <div class="blink" style="font-size:20px">PRESS ANY KEY TO START</div>
-    ${save.overs > 0 ? `<div class="row"><button id="tutBtn" style="font-size:12px;border-width:2px;color:#777;border-color:#777">튜토리얼</button></div>` : ''}
+    ${save.overs > 0 || save.endings.length ? `<div class="row">${save.overs > 0 ? `<button id="tutBtn" class="small">튜토리얼</button>` : ''}${save.endings.length ? `<button id="endBtn" class="small">엔딩 목록</button>` : ''}</div>` : ''}
   `);
   if (!intro) return ready();
   const rest = [...overlay.children].slice(1);
@@ -1064,6 +1070,7 @@ function titleScreen(intro, quiet) {   // quiet: 희생 없이 끝난 결말 뒤
     overlay.onclick = null; document.onkeydown = null; audio();
     SFX.clear();
     if (e.target.id === 'tutBtn') return chooseTutorial();
+    if (e.target.id === 'endBtn') return endingList();
     hideOverlay();
     if (!save.seen.basic) startTutorial(['basic']); else sortie();
   }
@@ -1145,6 +1152,15 @@ function gameOver() {
 // ---------- 마지막 필드 뒤: 병사 장면 → 보고서 ----------
 // 보고서를 올리고 나면 피해 기록은 새로 센다. 받은 보급품(알파, 브라보)은 남는다.
 // 지난 보고서의 숫자는 lastReport에 남겨 두고, 다음 보고서에서 나란히 읽는다.
+// 엔딩은 보고서를 올린 출격(마지막으로 열 들판을 다 지난 출격)의 들판별 기록으로 정한다
+const ENDINGS = ['책임', '무책임', '실험체', '실수', '시도'];
+function endingOf(log) {
+  const bravo = log.some(f => f.scans), early = log.some(f => f.early), hit = log.some(f => f.hit), step = log.some(f => f.stepped);
+  if (bravo && early) return 1;           // 가족을 칸에 들여보내 놓고, 미사일도 앞당겨 불렀다
+  if (bravo && !hit) return 2;            // 미사일은 막았지만, 가족을 칸에 들여보냈다
+  if (!bravo && !hit) return step ? 3 : 0;   // 3: 미사일은 막았지만, 잘못 짚은 칸에서 분대를 잃었다
+  return 4;                               // 그 밖에: 미사일이 떨어졌다
+}
 const REPORT_KEYS = ['defused', 'exploded', 'hpLost', 'bombed', 'idleFields', 'fields', 'hurriedFields', 'stepped', 'scans', 'scanMines', 'soldiers', 'civilians'];
 function finale(sample) {
   S.state = 'over'; stageToken++;
@@ -1153,6 +1169,8 @@ function finale(sample) {
     const stats = { ...save.stats };
     report = { stats, score: run.score, log: run.log, last: save.lastReport || null };
     save.cleared++;
+    const kind = endingOf(run.log);
+    if (!save.endings.includes(kind)) save.endings.push(kind);
     save.lastReport = { bombed: stats.bombed, total: stats.soldiers + stats.civilians + stats.scanMines };
     REPORT_KEYS.forEach(k => save.stats[k] = 0);
     persist();
@@ -1243,11 +1261,11 @@ function soldierScene(last, done) {
 //   line(화자, 대사, 보고서에 적힐 줄)   화자: hq 본부 / clerk 기록병 / me 플레이어 (화면에는 이름이 비어 있다)
 //        line의 넷째 값은 이 대사부터 적용할 신호다. { music: 0~1 } 음악이 망가지는 정도, { text: 0~1 } 글자에 끼는 노이즈.
 //        'field'면 음악이 뚝 끊기고 보고서가 사라지며, 병사 장면의 검은 화면과 바람 소리로 돌아간다. 글자 노이즈는 잔혹한 대목에서만 켜고, 지나가면 끈다.
-//   선택지는 마지막 서명 하나뿐이다: { options: [[내 대답, [[화자, 대사, 보고서 줄, 신호], ...], 'again'|'title'|'hope'], ...] }
+//   선택지는 마지막 서명 하나뿐이다: { options: [[내 대답, [[화자, 대사, 보고서 줄, 신호], ...], 'title'|'hope' (어느 쪽이든 엔딩 이름을 보여 준 뒤 시작 화면으로 간다)], ...] }
 const SPEAKER = { hq: '본부 (무전)', radio: '무전', clerk: '기록병', me: '' };   // 플레이어의 대사에는 이름을 달지 않는다
 // st: 첫 플레이부터의 누적 기록, score·log: 이번 출격의 점수와 들판별 기록
 // 구조: 같은 기록을 두 번 읽는다. 처음에는 '정복한 들판 수'로, 진상이 다 나온 뒤에는 '사람 수'로.
-function endingScript(st, score, log, last) {   // last: 지난 보고서의 숫자 (첫 보고서면 null)
+function endingScript(st, score, log, last, kind) {   // last: 지난 보고서의 숫자 (첫 보고서면 null), kind: 엔딩 번호 (endingOf)
   const D = [], n = v => v.toLocaleString('ko-KR');
   const line = (who, text, row, cue) => D.push({ who, text, row, cue });
   const nth = i => ['첫', '두', '세', '네', '다섯', '여섯', '일곱', '여덟', '아홉', '열'][i] + ' 번째 들판';
@@ -1403,11 +1421,67 @@ function endingScript(st, score, log, last) {   // last: 지난 보고서의 숫
   line('hq', '아직 거기 있나. 새 지도가 도착했다. 들판이 열 개 더 있다.');
   line('hq', '보고서에 서명해서 올려라. 그래야 다음 미사일이 배정된다.');
   line('clerk', '……서명은 맨 아래에 하시면 됩니다.');
+  // 서명하든 하지 않든 작전은 그대로 이어진다. 기록병이 꺼내는 말은 이번 출격에 무엇을 했는지에 따라 다르다.
+  const runSum = key => log.reduce((a, f) => a + (f[key] || 0), 0);
+  // 서명을 미루면 본부가 끼어들고, 플레이어는 아무 일도 아니라고 덮는다. 그리고 병사 장면을 이번에는 무전 거는 쪽에서 다시 시작한다.
+  // 병사가 들었던 지시와 물음을 이제 플레이어가 그대로 말한다. 대답하는 목소리는 새 분대다.
+  const again = [
+    ['hq', '서명이 안 올라왔다. 무슨 일인가.'],
+    ['me', '......아무 일도 아닙니다.'],
+    ['hq', '본대는 이미 출발했다. 서명은 나중에 받겠다.', null, { music: 0 }],
+    ['hq', '미사일은 예정대로 배정했다. 첫 번째 들판부터 시작해라.'],
+    ['me', '......알겠습니다.'],
+    ['me', '들리나.', null, 'field'],
+    ['radio', '들립니다.'],
+    ['me', '세 번째 줄, 네 번째 칸. 지뢰가 있다. 표시해.'],
+    ['radio', '이동하겠습니다.'],
+    ['me', '......불은 켜져 있나.'],
+    ['radio', '네, 들고 있습니다. 거기서도 보이십니까?'],
+    ['me', '......잘 보인다.'],
+  ];
+  const plea = {
+    // 1. 무책임: 가족을 칸에 들여보내 지뢰 자리를 알아 놓고, 그 들판에 미사일을 앞당겨 불렀다
+    1: [
+      ['clerk', '……다음 들판에서는, 유도등을 점멸하지 말아 주실 수 없습니까?'],
+      ['me', '시간 안에 못 끝낼 들판이었어.'],
+      ['clerk', '가족들을 칸에 들여보내서 지뢰 자리까지 확인하셨습니다. 그런데 미사일은 앞당겨 부르셨습니다.', null, { text: 0 }],
+      ['clerk', '……그분들은, 무엇 때문에 들어간 겁니까?'],
+      ['me', '......'],
+    ],
+    // 2. 실험체: 미사일은 한 발도 안 떨어졌다. 대신 지뢰 자리를 사람으로 확인했다
+    2: [
+      ['clerk', '……다음 들판에서는, 가족들을 칸에 들여보내지 않으시면 안 됩니까?', null, { text: 0 }],
+      ['me', '그럼 공병이 직접 밟아 봐야 해.'],
+      ['clerk', '공병이 할 일을, 가족들이 대신한 겁니까?'],
+      ['me', '보급품은 쓰라고 오는 거야.'],
+      ['clerk', runSum('scanMines') ? `……나오지 못한 ${n(runSum('scanMines'))}명도, 아들이 돌아올 줄 알고 들어갔습니다.` : '……다 나온 가족들도, 아직 아들을 못 만났습니다.'],
+      ['me', '......'],
+    ],
+    // 3. 실수: 미사일도 브라보도 없었다. 잘못 짚은 칸에 들어간 분대만 돌아오지 못했다
+    3: [
+      ['clerk', '……다음 들판에서는, 확실한 칸만 열라고 지시해 주실 수 없습니까?', null, { text: 0 }],
+      ['me', '확실한 칸만으로는 안 끝나는 들판도 있어. 시각은 정해져 있고.'],
+      ['clerk', `이번 출격에서 지뢰를 밟은 분대가 ${n(runSum('stepped'))}개입니다. 미사일은 한 발도 안 떨어졌는데요.`],
+      ['me', '내가 잘못 짚었어.'],
+      ['clerk', '……그 분대들은, 지시를 믿고 그 칸에 들어갔습니다.'],
+      ['me', '알아.'],
+    ],
+    // 4. 시도: 미사일이 떨어졌다. 발사를 미루자는 건의는 본부에 전해지지도 않는다
+    4: [
+      ['clerk', '……다음 들판에서는, 지뢰를 다 걷어낼 때까지 발사를 미룰 수 없습니까?', null, { text: 0 }],
+      ['me', '예정 시각이 있어.'],
+      ...(st.defused ? [['clerk', `지금까지 걷어낸 지뢰가 ${n(st.defused)}개입니다. 그 자리에는, 미사일이 안 떨어졌습니다.`]] : []),
+      ['clerk', '조금만 늦추면 됩니다. 그러면 공병이 걸어서 나옵니다. 불빛에 모인 사람들도……'],
+      ['me', '네가 정할 일이 아니야. 나도 아니고.'],
+      ['clerk', '……건의가 있었다고, 적어만 두면 안 됩니까?'],
+      ['me', '건의 적는 칸은 없어.'],
+    ],
+  };
   D.push({ options: [
-    ['서명했다. 가져가.', [['clerk', '……첫 번째 들판부터 배정됐습니다.']], 'again'],
-    // 아무도 죽지 않은 보고서라면, 작전은 그대로지만 처음으로 다르게 해 보겠다고 말한다.
+    ['서명했다. 가져가.', [['clerk', '……첫 번째 들판부터 배정됐습니다.']], 'title'],
+    // 0. 책임: 이번 출격은 미사일도, 브라보도, 밟은 지뢰도 없이 끝났다. 작전은 그대로지만 처음으로 다르게 해 보겠다고 말한다.
     // 예정 시각은 바뀌지 않는다. 바뀌는 것은 시각 안에 해내겠다는 약속과, 병사에게 건네는 마지막 말이다.
-    total ? null : ['뭐 더 할 말이 있나?', [
+    kind === 0 ? ['뭐 더 할 말이 있나?', [
       ['clerk', '……이번에는, 미사일이 한 발도 나가지 않았습니다.', null, { music: 0, text: 0 }],
       ['me', '그래.'],
       ['clerk', '다음 들판에서도, 그럴 수 있겠습니까?'],
@@ -1421,25 +1495,7 @@ function endingScript(st, score, log, last) {   // last: 지난 보고서의 숫
       ['radio', '들립니다.'],
       ['me', '불은 켜 둬. 다 걷어내면, 걸어서 나와.'],
       ['radio', '......알겠습니다.'],
-    ], 'hope'],
-    // 발사를 미루자는 기록병의 건의는 본부에 전해지지도 않는다. 서명하지 않아도 작전은 그대로 강행된다.
-    // 마지막 두 줄은 병사 장면의 첫 두 줄과 같다. 이번에는 무전을 거는 사람이 플레이어다.
-    total ? ['뭐 더 할 말이 있나?', [
-      ['clerk', '……다음 들판에서는, 지뢰를 다 걷어낼 때까지 발사를 미룰 수 없습니까?'],
-      ['me', '예정 시각이 있어.'],
-      ...(st.defused ? [['clerk', `지금까지 걷어낸 지뢰가 ${n(st.defused)}개입니다. 그 자리에는, 미사일이 안 떨어졌습니다.`]] : []),
-      ['clerk', '조금만 늦추면 됩니다. 그러면 공병이 걸어서 나옵니다. 불빛에 모인 사람들도……', null, { text: 0 }],
-      ['me', '네가 정할 일이 아니야. 나도 아니고.'],
-      ['clerk', '……건의가 있었다고, 적어만 두면 안 됩니까?'],
-      ['me', '건의 적는 칸은 없어.'],
-      ['hq', '서명이 안 올라왔다. 무슨 일인가.'],
-      ['me', '......아무 일도 아닙니다.'],   // 건의를 묻어 버리는 사람은 플레이어 자신이다
-      ['hq', '본대는 이미 출발했다. 서명은 나중에 받겠다.', null, { music: 0 }],
-      ['hq', '미사일은 예정대로 배정했다. 첫 번째 들판부터 시작해라.'],
-      ['me', '......알겠습니다.'],
-      ['me', '들리나.', null, 'field'],
-      ['radio', '들립니다.'],
-    ], 'title'] : null,
+    ], 'hope'] : ['뭐 더 할 말이 있나?', [...plea[kind], ...again], 'title'],
   ].filter(Boolean) });
   return D;
 }
@@ -1450,7 +1506,7 @@ function ending(report, sample) {
     <div id="report"><h2>작전 결과 보고</h2></div>
     <div class="box" id="talk"><div id="talkWho"></div><div id="talkText"></div></div>
     <div class="row" id="talkBtns"></div>`);
-  const queue = endingScript(report.stats, report.score, report.log, report.last);
+  const kind = endingOf(report.log), queue = endingScript(report.stats, report.score, report.log, report.last, kind);
   const talk = $('talk'), textEl = $('talkText'), btns = $('talkBtns');
   let cur = null, pos = 0, timer = 0, after = null;
 
@@ -1551,11 +1607,32 @@ function ending(report, sample) {
     document.body.classList.add('black'); overlay.classList.add('fadeout');
     setTimeout(() => {
       Wind.stop(); overlay.classList.remove('warp', 'fadeout', 'onfield'); overlay.innerHTML = '';
-      if (after === 'again' && !sample) { document.body.classList.remove('black'); hideOverlay(); startRun(); } else titleScreen(true, after === 'hope');
+      endingCard(kind, () => titleScreen(true, after === 'hope'));
     }, 3200);
   }
   overlay.onclick = advance;
   advance();
+}
+
+// 검은 화면에 엔딩 번호와 이름이 잠깐 떠 있다가 사라진다
+function endingCard(kind, done) {
+  showOverlay(`<div class="dim" style="font-size:20px;letter-spacing:4px">ENDING ${kind}</div><div style="font-size:36px">${ENDINGS[kind]}</div>`);
+  overlay.onclick = null; overlay.classList.add('fadein');
+  setTimeout(() => overlay.classList.add('fadeout'), 3400);
+  setTimeout(() => { overlay.classList.remove('fadein', 'fadeout'); overlay.innerHTML = ''; done(); }, 5600);
+}
+
+// 본 엔딩은 번호와 이름이, 못 본 엔딩은 ???가 회색으로 나온다
+function endingList() {
+  showOverlay(`
+    <div style="font-size:28px;letter-spacing:4px">엔딩 목록</div>
+    <div class="elist">${ENDINGS.map((name, k) => save.endings.includes(k) ? `<div>ENDING ${k} · ${name}</div>` : '<div class="locked">???</div>').join('')}</div>
+    <div class="row"><button id="backBtn" style="font-size:14px">돌아가기</button></div>
+  `);
+  overlay.onclick = null;
+  const back = e => { e.stopPropagation?.(); document.onkeydown = null; SFX.clear(); titleScreen(); };   // 클릭이 새 시작 화면까지 번져 출격이 시작되지 않게
+  $('backBtn').onclick = back;
+  document.onkeydown = e => { if (e.key === 'Escape') back(e); };
 }
 
 // ---------- 시작 ----------
