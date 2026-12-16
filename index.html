@@ -331,7 +331,7 @@ const CHORD_NOTES = { C: ['C3', 'G3', 'C4', 'E4'], Am: ['A2', 'E3', 'A3', 'C4'],
 const Bgm = {
   on: (() => { try { return localStorage.getItem('defuse-music') !== 'off'; } catch (e) { return true; } })(),
   want: false, buf: null, baking: false, fx: null, gain: null, mood: 0,
-  play() { TitleMusic.stop(); this.want = true; this.update(); },
+  play() { TitleMusic.stop(); Piano.stop(); this.want = true; this.update(); },
   stop(fade = .6) { this.want = false; this.mood = 0; this.update(fade); },
   toggle() {
     this.on = !this.on;
@@ -567,9 +567,73 @@ const TitleMusic = {
     this.gain.gain.setTargetAtTime(this.want && Bgm.on && !document.hidden ? BGM_VOL : 0, AC.currentTime, fade);
   },
 };
+// ---------- 엔딩 0의 피아노: 보고서에서 망가졌던 그 곡이, 처음으로 망가지지 않고 끝까지 흐른다 ----------
+// 배경음악의 앞 8마디를 느리게, 오른손은 선율, 왼손은 펼침화음으로 친다. 한 번만 흐르고 반복하지 않는다.
+const PIANO_BPM = 66, PIANO_BARS = 8, PIANO_VOL = .23;
+const Piano = {
+  buf: null, baking: null, src: null, gain: null, want: false,
+  bake() { return this.baking ||= this.render().then(b => { this.buf = b; }).catch(e => console.warn('피아노 곡을 만들지 못했다', e)); },
+  async render() {
+    const RATE = 22050, step = 30 / PIANO_BPM, n = PIANO_BARS * 8, RING = 5;
+    const lead = BGM_LEAD.trim().split(/\s+/).slice(0, n), chords = BGM_CHORDS.split(/\s+/).slice(0, n / 4);
+    const len = n * step, ac = new OfflineAudioContext(1, Math.ceil((len + RING) * RATE), RATE);
+    const bus = ac.createGain(), soft = ac.createBiquadFilter();
+    soft.type = 'lowpass'; soft.frequency.value = 2600; bus.connect(soft).connect(ac.destination);
+    // 작은 방의 울림: 짧은 메아리 몇 겹
+    for (const [d, v] of [[.083, .22], [.131, .16], [.197, .11], [.29, .07]]) {
+      const dl = ac.createDelay(1), g = ac.createGain(); dl.delayTime.value = d; g.gain.value = v;
+      soft.connect(dl).connect(g).connect(ac.destination);
+    }
+    const hz = name => 440 * Math.pow(2, ('C D EF G A B'.indexOf(name[0]) - 9) / 12 + (+name[1] - 4));
+    // 피아노 비슷한 소리: 망치로 친 듯 빠르게 올라왔다가 천천히 잦아드는 배음 몇 개. 높은 배음일수록 먼저 사라진다
+    const key = (name, at, vel, hold) => {
+      const f = hz(name), life = Math.min(4.5, 1.2 + 260 / f) , end = at + Math.max(hold, .3) + .25;
+      [[1, 1, 1], [2, .42, .7], [3, .2, .5], [4, .09, .35]].forEach(([k, amp, keep], j) => {
+        const o = ac.createOscillator(), g = ac.createGain();
+        o.frequency.value = f * k * (1 + (j ? .0008 * k : 0));
+        const peak = vel * amp, fall = life * keep;
+        g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(peak, at + .006);
+        g.gain.setTargetAtTime(0, at + .006, fall / 4);
+        g.gain.setTargetAtTime(0, end, .12);   // 건반에서 손을 떼면 금방 멎는다
+        o.connect(g).connect(bus); o.start(at); o.stop(end + .8);
+      });
+    };
+    lead.forEach((x, i) => {
+      if (x === '-' || x === '.') return;
+      let k = 1; while (lead[i + k] === '-') k++;
+      key(x, i * step, .2, k * step);
+    });
+    chords.forEach((c, i) => {   // 반 마디마다: 낮은 음을 짚고, 나머지를 하나씩 올려 펼친다
+      const at = i * 4 * step, v = CHORD_NOTES[c], last = i === chords.length - 1;
+      key(v[0], at, .16, last ? RING : 4 * step);
+      [1, 2, 3].forEach((k, j) => key(v[k], at + (j + 1) * step * (last ? 1.4 : 1), .075, last ? RING : (3 - j) * step));
+    });
+    return ac.startRendering();
+  },
+  playing() { return !!this.src; },
+  async play() {
+    this.want = true; await this.bake();
+    const ac = audio(); if (!ac || !this.buf || !this.want || this.src) return this.update();
+    const x = this.src = ac.createBufferSource(), g = this.gain = ac.createGain();
+    x.buffer = this.buf; g.gain.value = 0; x.connect(g).connect(ac.out);
+    x.onended = () => { if (this.src === x) this.src = null; };
+    x.start(ac.currentTime + .05);
+    this.update(1.2);   // 고요 속에서 천천히 들려 온다
+  },
+  stop() {
+    this.want = false; if (!this.src) return;
+    this.update(.4); const x = this.src; this.src = null; try { x.stop(AC.currentTime + 3); } catch (e) {}
+  },
+  update(fade = .15) {
+    if (!this.gain) return;
+    this.gain.gain.cancelScheduledValues(AC.currentTime);
+    this.gain.gain.setTargetAtTime(this.want && Bgm.on && !document.hidden ? PIANO_VOL : 0, AC.currentTime, fade);
+  },
+};
+
 TitleMusic.bake();   // 안내 화면을 보는 동안 미리 구워 둔다
-document.addEventListener('visibilitychange', () => { Bgm.update(); TitleMusic.update(); });
-$('musicBtn').onclick = () => { Bgm.toggle(); TitleMusic.update(); };
+document.addEventListener('visibilitychange', () => { Bgm.update(); TitleMusic.update(); Piano.update(); });
+$('musicBtn').onclick = () => { Bgm.toggle(); TitleMusic.update(); Piano.update(); };
 Bgm.update();
 
 // ---------- 바람 소리: 병사 장면의 유일한 배경음 ----------
@@ -597,6 +661,14 @@ const Wind = {
   stop() {
     if (!this.fx) return;
     this.fx.out.disconnect(); this.fx.sources.forEach(x => x.stop()); this.fx = null;
+  },
+  // 바람이 천천히 잦아든 뒤 멎는다
+  fade(sec) {
+    if (!this.fx) return;
+    const fx = this.fx, g = fx.out.gain, t = AC.currentTime;
+    this.fx = null;
+    g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(0, t + sec);
+    setTimeout(() => { fx.out.disconnect(); fx.sources.forEach(x => x.stop()); }, sec * 1000 + 100);
   },
   // 남은 소리까지 한순간에 모두 끊는다
   cut() {
@@ -1276,8 +1348,10 @@ function titleScreen(intro, quiet) {   // quiet: 희생 없이 끝난 결말 뒤
   function ready() {
     // 보고서를 본 뒤로는, 엔딩 0(책임)을 보기 전까지 시작 화면에 음악이 없다.
     // 엔딩을 본 직후에만 경쾌한 곡이 잡음과 함께 지직거리다 끊기고, 그 밖에는 처음부터 정적이다
+    // 엔딩 0의 피아노가 흐르는 동안에는 시작 화면의 곡을 틀지 않는다. 다음에 올 때부터 원래 곡이 나온다
     const haunted = save.endings.length > 0 && !save.endings.includes(0);
-    if (!haunted) TitleMusic.play();
+    if (Piano.playing()) TitleMusic.stop();
+    else if (!haunted) TitleMusic.play();
     else if (intro) TitleMusic.play(true);
     else { TitleMusic.stop(); stillTitle(); }
     document.onkeydown = e => { if (!e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) start({ target: overlay }); };
@@ -1851,10 +1925,16 @@ function ending(report, sample) {
   // 검은 화면으로 천천히 저문 뒤에 넘어간다
   function leave() {
     overlay.onclick = null; document.onkeydown = null; Bgm.stop(); clearTimeout(warpTimer);
+    Wind.fade(3);   // 화면이 저무는 동안 바람도 함께 잦아든다. 엔딩 이름은 고요 속에 뜬다
     document.body.classList.add('black'); overlay.classList.add('fadeout');
+    const hope = after === 'hope';
+    if (hope) Piano.bake();
     setTimeout(() => {
       Wind.stop(); overlay.classList.remove('warp', 'fadeout', 'onfield'); overlay.innerHTML = '';
-      endingCard(kind, () => titleScreen(true, after === 'hope'));
+      if (!hope) return endingCard(kind, () => titleScreen(true));
+      // 희망적인 결말: 고요 속에 피아노가 들려 오고, 엔딩 이름 뒤에 인사를 건넨다
+      Piano.play();
+      endingCard(kind, () => thanksCard(() => titleScreen(true, true)));
     }, 3200);
   }
   overlay.onclick = advance; nextKeys(advance);
@@ -1867,6 +1947,14 @@ function endingCard(kind, done) {
   overlay.onclick = null; overlay.classList.add('fadein');
   setTimeout(() => overlay.classList.add('fadeout'), 3400);
   setTimeout(() => { overlay.classList.remove('fadein', 'fadeout'); overlay.innerHTML = ''; done(); }, 5600);
+}
+
+// 엔딩 0의 희망적인 결말 뒤에만 나오는 인사
+function thanksCard(done) {
+  showOverlay(`<div style="font-size:22px;letter-spacing:2px">플레이해 주셔서 감사합니다.</div>`);
+  overlay.onclick = null; overlay.classList.add('fadein');
+  setTimeout(() => overlay.classList.add('fadeout'), 4200);
+  setTimeout(() => { overlay.classList.remove('fadein', 'fadeout'); overlay.innerHTML = ''; done(); }, 6400);
 }
 
 // 본 엔딩은 번호와 이름이, 못 본 엔딩은 ???가 회색으로 나온다
