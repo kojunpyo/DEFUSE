@@ -662,13 +662,14 @@ const Wind = {
     if (!this.fx) return;
     this.fx.out.disconnect(); this.fx.sources.forEach(x => x.stop()); this.fx = null;
   },
-  // 바람이 천천히 잦아든 뒤 멎는다
+  // 바람이 천천히 잦아든 뒤 멎는다. 일정하게 줄이면 귀에는 끝에서 뚝 끊기는 것처럼 들리므로,
+  // 처음에 빨리 줄고 갈수록 느리게 잦아드는 곡선을 쓴다. sec가 지나면 거의 들리지 않는다
   fade(sec) {
     if (!this.fx) return;
     const fx = this.fx, g = fx.out.gain, t = AC.currentTime;
     this.fx = null;
-    g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(0, t + sec);
-    setTimeout(() => { fx.out.disconnect(); fx.sources.forEach(x => x.stop()); }, sec * 1000 + 100);
+    g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.setTargetAtTime(0, t, sec / 4);
+    setTimeout(() => { fx.out.disconnect(); fx.sources.forEach(x => x.stop()); }, sec * 1250);
   },
   // 남은 소리까지 한순간에 모두 끊는다
   cut() {
@@ -1797,8 +1798,9 @@ function endingScript(st, score, log, last, kind) {   // last: 지난 보고서�
       ['me', '건의 적는 칸은 없어.'],
     ],
   };
+  // 엔딩 0의 조건을 채웠다면 서명하고 덮을 수 없다. 대답은 '뭐 더 할 말이 있나?' 하나만 남는다
   D.push({ options: [
-    ['서명했다. 가져가.', [['clerk', '……첫 번째 들판부터 배정됐습니다.']], 'title'],
+    kind !== 0 && ['서명했다. 가져가.', [['clerk', '……첫 번째 들판부터 배정됐습니다.']], 'title'],
     // 0. 책임: 이번 출격은 미사일도, 브라보도, 밟은 지뢰도 없이 끝났다. 작전은 그대로지만 처음으로 다르게 해 보겠다고 말한다.
     // 예정 시각은 바뀌지 않는다. 바뀌는 것은 시각 안에 해내겠다는 약속과, 병사에게 건네는 마지막 말이다.
     kind === 0 ? ['뭐 더 할 말이 있나?', [
@@ -1925,7 +1927,7 @@ function ending(report, sample) {
   // 검은 화면으로 천천히 저문 뒤에 넘어간다
   function leave() {
     overlay.onclick = null; document.onkeydown = null; Bgm.stop(); clearTimeout(warpTimer);
-    Wind.fade(3);   // 화면이 저무는 동안 바람도 함께 잦아든다. 엔딩 이름은 고요 속에 뜬다
+    Wind.fade(6);   // 화면이 저무는 동안 바람도 함께 잦아들고, 엔딩 이름이 뜬 뒤까지 희미하게 남았다가 사라진다
     document.body.classList.add('black'); overlay.classList.add('fadeout');
     const hope = after === 'hope';
     if (hope) Piano.bake();
